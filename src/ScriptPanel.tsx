@@ -128,7 +128,7 @@ export function ScriptPanel({
         <>
           <p className="hint" role="status">
             {changes.length
-              ? `${changes.length} fragmentos con diferencias. Haz clic en «Ir al video» para revisar lo que se dice.`
+              ? `${changes.length} diferencias`
               : "El guion y la transcripción coinciden."}
           </p>
           <div className="comparison-heading">

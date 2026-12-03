@@ -39,7 +39,7 @@ export const subtitleTemplates = [
   {
     id: "editorial",
     name: "Editorial",
-    description: "Georgia · Entrada suave",
+    description: "Georgia · Editorial cálido",
     sample: ["Una buena", "historia."],
     background: "linear-gradient(135deg,#9d8169,#40352c)",
     size: 0.08,
@@ -81,7 +81,7 @@ export const subtitleTemplates = [
   {
     id: "karaoke",
     name: "Karaoke",
-    description: "Arial · Resaltado por palabra",
+    description: "Trebuchet MS · Karaoke y acentos",
     sample: ["Sigue", "el ritmo"],
     background: "linear-gradient(145deg,#326a7d,#142a43)",
     size: 0.085,
@@ -100,7 +100,7 @@ export const subtitleTemplates = [
   {
     id: "neon",
     name: "Neón",
-    description: "Impact · Onda y pulso",
+    description: "Trebuchet MS · Brillo y pulso",
     sample: ["OTRA", "VIBRA"],
     background: "linear-gradient(135deg,#4c2b75,#1a1233)",
     size: 0.1,
@@ -160,7 +160,7 @@ export const subtitleTemplates = [
   {
     id: "energia",
     name: "Energía",
-    description: "Impact · Movimiento vertical",
+    description: "Impact · Etiquetas y entrada pop",
     sample: ["SUBE LA", "ENERGÍA"],
     background: "linear-gradient(135deg,#af6735,#4f2420)",
     size: 0.1,
@@ -179,7 +179,7 @@ export const subtitleTemplates = [
   {
     id: "minimal",
     name: "Minimal",
-    description: "Arial · Limpio y sin animación",
+    description: "Trebuchet MS · Limpio y discreto",
     sample: ["Menos es", "más."],
     background: "linear-gradient(135deg,#7f8a87,#3b4642)",
     size: 0.065,
@@ -196,15 +196,129 @@ export const subtitleTemplates = [
     },
   },
 ];
+const finishes = {
+  impacto: {
+    emphasisColor: "#d4ff3f",
+    emphasisFontFamily: "Impact",
+    emphasisScale: 1.15,
+    outlineSize: 4,
+    shadowSize: 5,
+  },
+  editorial: {
+    fontFamily: "Georgia",
+    secondFontFamily: "Georgia",
+    animation: "fade",
+    secondAnimation: "fade",
+    outlineEnabled: false,
+    shadowOpacity: 0.7,
+    shadowSize: 6,
+    emphasisColor: "#ffd28a",
+    emphasisFontFamily: "Trebuchet MS",
+    emphasisScale: 1.12,
+    bold: false,
+    secondBold: true,
+  },
+  manuscrito: {
+    outlineEnabled: false,
+    shadowSize: 5,
+    emphasisColor: "#ffb9d9",
+    emphasisScale: 1.15,
+    emphasisFontFamily: "Segoe Print",
+  },
+  karaoke: {
+    fontFamily: "Trebuchet MS",
+    activeColor: "#6ee7ff",
+    outlineSize: 2,
+    shadowSize: 5,
+    emphasisColor: "#ffe38a",
+    emphasisFontFamily: "Impact",
+    emphasisScale: 1.12,
+    wordsPerBlock: 4,
+  },
+  neon: {
+    outlineEnabled: false,
+    shadowColor: "#a329ed",
+    shadowOpacity: 1,
+    shadowSize: 18,
+    emphasisColor: "#ff72e1",
+    emphasisScale: 1.18,
+    letterSpacing: 1,
+  },
+  terminal: {
+    outlineEnabled: false,
+    shadowSize: 3,
+    emphasisColor: "#ffffff",
+    emphasisScale: 1.08,
+  },
+  cine: {
+    outlineEnabled: false,
+    shadowSize: 5,
+    shadowOpacity: 0.85,
+    bold: false,
+    emphasisColor: "#f4d7a1",
+    emphasisScale: 1.08,
+    letterSpacing: 0.5,
+    y: 78,
+  },
+  energia: {
+    fontFamily: "Impact",
+    outlineSize: 3,
+    shadowSize: 3,
+    emphasisColor: "#181818",
+    emphasisBackground: "#ffe44b",
+    emphasisScale: 1.08,
+    animation: "pop",
+    secondAnimation: "pop",
+  },
+  minimal: {
+    fontFamily: "Trebuchet MS",
+    outlineEnabled: false,
+    shadowSize: 5,
+    shadowOpacity: 0.75,
+    emphasisColor: "#9ce9e1",
+    emphasisFontFamily: "Arial",
+    emphasisScale: 1.1,
+    y: 74,
+  },
+};
 export function templateStyle(id, width) {
   const template = subtitleTemplates.find((t) => t.id === id);
   if (!template) throw Error("Plantilla desconocida");
-  if (id === "impacto") return impactoStyle(width);
+
   const size = (ratio) =>
     Math.max(16, Math.min(180, Math.round(width * ratio)));
   return {
     ...impactoStyle(width),
+    x: 50,
+    bold: true,
+    italic: false,
+    underline: false,
+    textCase: template.style.uppercase === false ? "original" : "upper",
+    outlineEnabled: true,
+    outlineOpacity: 1,
+    outlineSize: 3,
+    shadowEnabled: true,
+    shadowColor: "#000000",
+    shadowOpacity: 0.6,
+    shadowSize: 6,
+    hidePunctuation: false,
     ...template.style,
+    ...finishes[id],
+    secondBold: finishes[id].secondBold ?? finishes[id].bold ?? true,
+    secondItalic: false,
+    secondUnderline: false,
+    secondTextCase:
+      template.style.secondUppercase === false ||
+      template.style.uppercase === false
+        ? "original"
+        : "upper",
+    secondOutlineEnabled: finishes[id].outlineEnabled ?? true,
+    secondOutlineOpacity: 1,
+    secondOutlineSize: finishes[id].outlineSize ?? 3,
+    secondShadowEnabled: true,
+    secondShadowColor: finishes[id].shadowColor ?? "#000000",
+    secondShadowOpacity: finishes[id].shadowOpacity ?? 0.6,
+    secondShadowSize: finishes[id].shadowSize ?? 6,
     fontSize: size(template.size),
     secondFontSize: size(template.secondSize),
   };

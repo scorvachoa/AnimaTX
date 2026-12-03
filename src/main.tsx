@@ -1,5 +1,22 @@
+import { VideoLibrary } from "./VideoLibrary";
+import { AppIcon } from "./AppIcon";
+import type { CoverTextRect } from "./cover-lines.mjs";
+import { CoverTimeline } from "./CoverTimeline";
+import {
+  workspaceRoute,
+  parseWorkspaceRoute,
+  workspaceSnapshot,
+  workspaceChanged,
+  Workspace,
+} from "./workspaces.mjs";
 import { toggleCoverSelection } from "./cover-lines.mjs";
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, {
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+  useLayoutEffect,
+} from "react";
 import type { CaptionBounds } from "./caption-position.mjs";
 import { createRoot } from "react-dom/client";
 import { Player, PlayerRef } from "@remotion/player";
@@ -14,12 +31,16 @@ import { GeminiPanel } from "./GeminiPanel";
 import { GeminiSettings } from "./GeminiSettings";
 import { GeminiControls } from "./GeminiControls";
 import { ScriptPanel } from "./ScriptPanel";
+import { EmphasisPanel } from "./EmphasisPanel";
 import { Templates } from "./templates";
 import { Timeline } from "./Timeline";
 import { ThemeSelector } from "./ThemeSelector";
 import { CoverPanel } from "./CoverPanel";
-import { CoverPreview } from "./CoverPreview";
-import { coverDefaults } from "./cover.mjs";
+import {
+  CoverPreview,
+  CoverPreviewHandle,
+  CoverDownloadState,
+} from "./CoverPreview";
 import { DeleteProjectModal } from "./DeleteProjectModal";
 import { PreviewOverlay } from "./PreviewOverlay";
 import { PreviewViewport } from "./PreviewViewport";
@@ -27,6 +48,7 @@ import { SubtitleFiles } from "./SubtitleFiles";
 import { applyImportedSubtitles } from "./subtitle-files.mjs";
 import { CaptionBlocksPanel } from "./CaptionBlocksPanel";
 import "./themes.css";
+import "./ui.css";
 import { recordHistory, History } from "./project-history.mjs";
 import { readApiResponse } from "./api-response.mjs";
 import { insertWordAt } from "./insert-word.mjs";
@@ -60,6 +82,11 @@ function App() {
       .then((c) => setGeminiConfigured(!!c.configured))
       .catch(() => {});
   }, []);
+  const [home, setHome] = useState(
+    () => !parseWorkspaceRoute(window.location.hash),
+  );
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const libraryUpload = useRef<HTMLInputElement>(null);
   const [projects, setProjects] = useState<Project[]>([]),
     [p, setP] = useState<Project | null>(null),
     [busy, setBusy] = useState(false),
@@ -68,13 +95,31 @@ function App() {
     [download, setDownload] = useState(""),
     [dirty, setDirty] = useState(false),
     [language, setLanguage] = useState("es");
+  const [workspace, setWorkspace] = useState<Workspace>(
+    () => parseWorkspaceRoute(window.location.hash)?.workspace ?? "subtitles",
+  );
+  const inspector = useRef<HTMLElement>(null);
+  const workspaceHost = useRef<HTMLElement>(null);
+  const workspaceScroll = useRef<Record<string, number>>({});
+  const inspectorScroll = useRef<Record<string, number>>({});
   const [panel, setPanel] = useState("text");
   const { ui: editorUi, set: setEditorUi } = useProjectUi(p?.id);
   const { styleTab, subtitleTab } = editorUi;
   const setStyleTab = (value: string) => setEditorUi("styleTab", value);
   const setSubtitleTab = (value: string) => setEditorUi("subtitleTab", value);
-  const [guideEnabled, setGuideEnabled] = useState(true);
-  const [coverGuideEnabled, setCoverGuideEnabled] = useState(true);
+  const [guideEnabled, setGuideEnabled] = useState(false);
+  const [coverGuideEnabled, setCoverGuideEnabled] = useState(false);
+  const coverPreview = useRef<CoverPreviewHandle>(null);
+  const [coverDownload, setCoverDownload] = useState<CoverDownloadState>({
+    ready: false,
+    exporting: false,
+  });
+  useEffect(() => {
+    setCoverDownload({ ready: false, exporting: false });
+  }, [p?.id]);
+  function selectCoverSection(value: string) {
+    setEditorUi("coverSection", value);
+  }
   const [selectedCoverLine, setSelectedCoverLine] = useState<number[]>([]);
   useEffect(() => {
     setSelectedCoverLine([]);
@@ -83,19 +128,26 @@ function App() {
     setSelectedCoverLine((current) =>
       toggleCoverSelection(current, index, additive),
     );
-    if (index !== null) setEditorUi("coverSection", "title");
+    if (index !== null) {
+      setEditorUi("coverSection", "title");
+    }
   };
   const [coverTitleBounds, setCoverTitleBounds] = useState<CaptionBounds>({
     halfWidth: 20,
     halfHeight: 5,
   });
   const measureCoverTitle = useCallback(
-    (next: CaptionBounds) =>
+    (next: CaptionBounds, layout: CoverTextRect[]) => {
       setCoverTitleBounds((current) =>
         JSON.stringify(current) === JSON.stringify(next) ? current : next,
-      ),
+      );
+      setCoverTitleLayout((current) =>
+        JSON.stringify(current) === JSON.stringify(layout) ? current : layout,
+      );
+    },
     [],
   );
+  const [coverTitleLayout, setCoverTitleLayout] = useState<CoverTextRect[]>([]);
   const [captionBounds, setCaptionBounds] = useState<CaptionBounds>({
     halfWidth: 25,
     halfHeight: 5,
@@ -117,13 +169,47 @@ function App() {
     setCaptionBounds({ halfWidth: 25, halfHeight: 5 });
   }, [p?.id]);
   const history = useRef<History>({ past: [], future: [], group: "", at: 0 });
+  const coverHistory = useRef<History>({
+    past: [],
+    future: [],
+    group: "",
+    at: 0,
+  });
+  const activeHistory = workspace === "thumbnail" ? coverHistory : history;
   const [historyVersion, setHistoryVersion] = useState(0),
     [saveStatus, setSaveStatus] = useState("saved");
   const projectRef = useRef(p);
   projectRef.current = p;
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const accessQueue = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => {
+    if (home || !p) return;
+    const id = p.id;
+    accessQueue.current = accessQueue.current
+      .then(async () => {
+        const { lastOpenedAt } = await api(`/projects/${id}/open`, {
+          method: "POST",
+        });
+        setProjects((items) =>
+          items.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  library: {
+                    ...item.library,
+                    updatedAt: item.library?.updatedAt ?? lastOpenedAt,
+                    lastOpenedAt,
+                  },
+                }
+              : item,
+          ),
+        );
+      })
+      .catch((error) => setError((error as Error).message));
+  }, [home, p?.id]);
   useEffect(() => {
     history.current = { past: [], future: [], group: "", at: 0 };
+    coverHistory.current = { past: [], future: [], group: "", at: 0 };
     setHistoryVersion((n) => n + 1);
     setSaveStatus("saved");
   }, [p?.id]);
@@ -146,14 +232,45 @@ function App() {
     }
   }, [panel, subtitleTab, textEditRequest]);
   const player = useRef<PlayerRef>(null);
+  const coverPlayer = useRef<PlayerRef>(null);
+  function navigateWorkspace(next: Workspace, id = projectRef.current?.id) {
+    setHome(false);
+    if (projectRef.current && inspector.current)
+      inspectorScroll.current[projectRef.current.id + ":" + workspace] =
+        inspector.current.scrollTop;
+    if (projectRef.current && workspaceHost.current)
+      workspaceScroll.current[projectRef.current.id + ":" + workspace] =
+        workspaceHost.current.scrollTop;
+    player.current?.pause();
+    coverPlayer.current?.pause();
+    setWorkspace(next);
+    if (id && window.location.hash !== workspaceRoute(id, next))
+      window.history.pushState(null, "", workspaceRoute(id, next));
+  }
+  useLayoutEffect(() => {
+    if (workspaceHost.current)
+      workspaceHost.current.scrollTop =
+        workspaceScroll.current[(p?.id ?? "") + ":" + workspace] ?? 0;
+    if (inspector.current)
+      inspector.current.scrollTop =
+        inspectorScroll.current[(p?.id ?? "") + ":" + workspace] ?? 0;
+  }, [workspace, p?.id]);
   useEffect(() => {
-    if (busy) player.current?.pause();
+    if (busy) {
+      player.current?.pause();
+      coverPlayer.current?.pause();
+    }
   }, [busy]);
   useEffect(() => {
     const togglePlayback = (event: KeyboardEvent) => {
+      const playback =
+        workspace === "thumbnail" ? coverPlayer.current : player.current;
       if (
         !p ||
-        !player.current ||
+        home ||
+        !playback ||
+        (workspace === "thumbnail" &&
+          projectRef.current?.cover?.source === "image") ||
         busy ||
         event.code !== "Space" ||
         event.ctrlKey ||
@@ -174,45 +291,41 @@ function App() {
         return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) player.current.toggle();
+      if (!event.repeat) playback.toggle();
     };
     window.addEventListener("keydown", togglePlayback, true);
     return () => window.removeEventListener("keydown", togglePlayback, true);
-  }, [p?.id, showGeminiSettings, busy]);
+  }, [p?.id, showGeminiSettings, busy, workspace, home]);
   useEffect(() => {
     api("/projects")
       .then(setProjects)
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setProjectsLoading(false));
   }, []);
   const edit = (next: Project) => {
-    history.current = recordHistory(history.current, projectRef.current, next);
+    const subtitleChanged = workspaceChanged(
+      projectRef.current,
+      next,
+      "subtitles",
+    );
+    if (subtitleChanged)
+      history.current = recordHistory(
+        history.current,
+        projectRef.current,
+        next,
+      );
+    if (workspaceChanged(projectRef.current, next, "thumbnail"))
+      coverHistory.current = recordHistory(
+        coverHistory.current,
+        projectRef.current,
+        next,
+      );
     setHistoryVersion((n) => n + 1);
     projectRef.current = next;
     setP(next);
     setDirty(true);
-    setDownload("");
+    if (subtitleChanged) setDownload("");
   };
-  useEffect(() => {
-    const target = player.current;
-    const current = projectRef.current;
-    if (panel !== "cover" || busy || !target || !current) return;
-    // Reopen the saved thumbnail without replacing it with the video's last position.
-    target.pause();
-    target.seekTo(Math.floor((current.cover?.time ?? coverDefaults.time) * 30));
-    const update = ({ detail }: { detail: { frame: number } }) => {
-      const latest = projectRef.current;
-      if (!latest || latest.id !== current.id) return;
-      const time = Math.max(
-        0,
-        Math.min(detail.frame / 30, latest.duration - 1 / 30),
-      );
-      if (Math.abs((latest.cover?.time ?? coverDefaults.time) - time) < 0.001)
-        return;
-      edit({ ...latest, cover: { ...coverDefaults, ...latest.cover, time } });
-    };
-    target.addEventListener("frameupdate", update);
-    return () => target.removeEventListener("frameupdate", update);
-  }, [panel, p?.id, busy]);
   async function save() {
     const snapshot = projectRef.current;
     if (!snapshot) return;
@@ -234,29 +347,56 @@ function App() {
     }
     return saved;
   }
+  async function goHome(push = true) {
+    player.current?.pause();
+    coverPlayer.current?.pause();
+    setHome(true);
+    if (push && window.location.hash !== "#/history")
+      window.history.pushState(null, "", "#/history");
+    setProjectsLoading(true);
+    try {
+      if (projectRef.current && dirty) await save();
+      await accessQueue.current;
+      setProjects(await api("/projects"));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProjectsLoading(false);
+    }
+  }
   function undoProject() {
-    if (busy || !projectRef.current || !history.current.past.length) return;
+    if (busy || !projectRef.current || !activeHistory.current.past.length)
+      return;
     const current = projectRef.current,
-      next = history.current.past.at(-1)!;
-    history.current = {
-      past: history.current.past.slice(0, -1),
-      future: [current, ...history.current.future],
+      next = workspaceSnapshot(
+        current,
+        activeHistory.current.past.at(-1)!,
+        workspace,
+      );
+    activeHistory.current = {
+      past: activeHistory.current.past.slice(0, -1),
+      future: [current, ...activeHistory.current.future],
       group: "",
       at: 0,
     };
     projectRef.current = next;
     setP(next);
     setDirty(true);
-    setDownload("");
+    if (workspace === "subtitles") setDownload("");
     setHistoryVersion((n) => n + 1);
   }
   function redoProject() {
-    if (busy || !projectRef.current || !history.current.future.length) return;
+    if (busy || !projectRef.current || !activeHistory.current.future.length)
+      return;
     const current = projectRef.current,
-      next = history.current.future[0];
-    history.current = {
-      past: [...history.current.past, current],
-      future: history.current.future.slice(1),
+      next = workspaceSnapshot(
+        current,
+        activeHistory.current.future[0],
+        workspace,
+      );
+    activeHistory.current = {
+      past: [...activeHistory.current.past, current],
+      future: activeHistory.current.future.slice(1),
       group: "",
       at: 0,
     };
@@ -290,7 +430,8 @@ function App() {
         !(event.ctrlKey || event.metaKey) ||
         event.altKey ||
         event.isComposing ||
-        showGeminiSettings
+        showGeminiSettings ||
+        home
       )
         return;
       const key = event.key.toLowerCase();
@@ -309,10 +450,10 @@ function App() {
     };
     window.addEventListener("keydown", keyboard, true);
     return () => window.removeEventListener("keydown", keyboard, true);
-  }, [p, busy, showGeminiSettings, historyVersion]);
-  function openProject(item: Project) {
+  }, [p, busy, showGeminiSettings, historyVersion, workspace, home]);
+  function openProject(item: Project, nextWorkspace: Workspace = "subtitles") {
     if (projectRef.current?.id === item.id) {
-      setPanel("text");
+      navigateWorkspace(nextWorkspace, item.id);
       return;
     }
     const open = () => {
@@ -322,6 +463,7 @@ function App() {
       setDownload("");
       setError("");
       setPanel("text");
+      navigateWorkspace(nextWorkspace, item.id);
     };
     if (dirty) {
       setConfirmation({
@@ -343,6 +485,34 @@ function App() {
       });
     } else open();
   }
+  useEffect(() => {
+    const applyRoute = () => {
+      if (["", "#/", "#/history"].includes(window.location.hash)) {
+        void goHome(false);
+        return;
+      }
+      const route = parseWorkspaceRoute(window.location.hash);
+      if (!route) return;
+      const current = projectRef.current;
+      if (current?.id === route.id) {
+        navigateWorkspace(route.workspace, route.id);
+        return;
+      }
+      const item = projects.find((project) => project.id === route.id);
+      if (!item) return;
+      if (current && (busy || dirty))
+        window.history.replaceState(
+          null,
+          "",
+          workspaceRoute(current.id, workspace),
+        );
+      if (!busy) openProject(item, route.workspace);
+    };
+    if (!projectRef.current && parseWorkspaceRoute(window.location.hash))
+      applyRoute();
+    window.addEventListener("hashchange", applyRoute);
+    return () => window.removeEventListener("hashchange", applyRoute);
+  }, [projects, busy, dirty, workspace]);
   function requestTranscription() {
     if (!p || busy) return;
     if (!p.words.length) {
@@ -397,7 +567,10 @@ function App() {
       const body = new FormData();
       body.append("video", file);
       const project = await api("/projects", { method: "POST", body });
+      projectRef.current = project;
       setP(project);
+      navigateWorkspace("subtitles", project.id);
+      setPanel("text");
       setProjects((l) => [project, ...l]);
       setDirty(false);
       setDownload("");
@@ -492,11 +665,19 @@ function App() {
   return (
     <>
       <header className="studio-header">
-        <a className="brand" href="/">
+        <a
+          className="brand"
+          href="#/history"
+          onClick={(event) => {
+            event.preventDefault();
+            void goHome();
+          }}
+        >
           <span>✦</span> AnimaTX
         </a>
         <div className="header-project">
-          <span className="local-dot" /> {p?.name ?? "Nuevo proyecto"}{" "}
+          <span className="local-dot" />{" "}
+          {home ? "Historial de videos" : (p?.name ?? "Nuevo proyecto")}{" "}
           <small role="status">
             {saveStatus === "error"
               ? "No se pudo guardar: revisa los tiempos"
@@ -509,12 +690,39 @@ function App() {
         </div>
         <div className="header-actions">
           <ThemeSelector />
-          {p && (
+          {home && (
+            <label
+              className={`primary library-new-video ${busy ? "disabled" : ""}`}
+              role="button"
+              tabIndex={busy ? -1 : 0}
+              aria-disabled={busy}
+              onKeyDown={(event) => {
+                if (!busy && (event.key === "Enter" || event.key === " ")) {
+                  event.preventDefault();
+                  libraryUpload.current?.click();
+                }
+              }}
+            >
+              ＋ Nuevo video
+              <input
+                ref={libraryUpload}
+                type="file"
+                accept="video/*"
+                disabled={busy}
+                hidden
+                onChange={(event) => {
+                  void upload(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+          )}
+          {p && !home && (
             <>
               <button
                 title="Deshacer (Ctrl + Z)"
                 aria-label="Deshacer cambio"
-                disabled={busy || !history.current.past.length}
+                disabled={busy || !activeHistory.current.past.length}
                 onClick={undoProject}
               >
                 ↶
@@ -522,14 +730,14 @@ function App() {
               <button
                 title="Rehacer (Ctrl + Y)"
                 aria-label="Rehacer cambio"
-                disabled={busy || !history.current.future.length}
+                disabled={busy || !activeHistory.current.future.length}
                 onClick={redoProject}
               >
                 ↷
               </button>
             </>
           )}
-          {p && (
+          {p && !home && (
             <>
               <button
                 disabled={busy || !dirty}
@@ -541,13 +749,31 @@ function App() {
               >
                 {dirty ? "Guardar cambios" : "Guardado ✓"}
               </button>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() => job("export")}
-              >
-                Exportar video ↗
-              </button>
+              {workspace === "subtitles" && (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => job("export")}
+                >
+                  Exportar video
+                </button>
+              )}
+              {workspace === "thumbnail" && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={
+                    busy || !coverDownload.ready || coverDownload.exporting
+                  }
+                  onClick={() => {
+                    void coverPreview.current?.download();
+                  }}
+                >
+                  {coverDownload.exporting
+                    ? "Generando…"
+                    : "Descargar miniatura"}
+                </button>
+              )}
             </>
           )}
         </div>
@@ -571,42 +797,116 @@ function App() {
           onSaved={setGeminiConfigured}
         />
       )}
-      <main className="studio-layout">
-        <nav className="tool-rail" aria-label="Herramientas">
-          {[
-            ["projects", "▣", "Videos"],
-            ["text", "▤", "Subtítulos"],
-            ["styles", "Aa", "Estilos"],
-            ["cover", "", "Miniatura"],
-            ["script", "▧", "Guion"],
-            ["ai", "✦", "Revisión IA"],
-          ].map(([id, icon, label]) => (
+      {p && !home && (
+        <nav
+          className="workspace-navigation"
+          aria-label="Espacios del proyecto"
+        >
+          <div className="workspace-tabs">
+            {(
+              [
+                ["subtitles", "Subtítulos"],
+                ["thumbnail", "Miniatura"],
+              ] as const
+            ).map(([id, label]) => (
+              <a
+                key={id}
+                href={workspaceRoute(p.id, id)}
+                aria-current={workspace === id ? "page" : undefined}
+                onClick={(event) => {
+                  if (
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
+                  event.preventDefault();
+                  navigateWorkspace(id);
+                }}
+              >
+                {label}
+              </a>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void goHome();
+            }}
+          >
+            Mis videos
+          </button>
+        </nav>
+      )}
+      {home && (
+        <VideoLibrary
+          projects={projects}
+          current={p}
+          loading={projectsLoading}
+          busy={busy}
+          error={error}
+          message={message}
+          onUpload={() => libraryUpload.current?.click()}
+          onOpen={openProject}
+          onDelete={setProjectToDelete}
+        />
+      )}
+      <main
+        ref={workspaceHost}
+        hidden={home}
+        onScroll={() => {
+          if (p && workspaceHost.current)
+            workspaceScroll.current[p.id + ":" + workspace] =
+              workspaceHost.current.scrollTop;
+        }}
+        className={`studio-layout workspace-section ${workspace === "thumbnail" && p ? "workspace-thumbnail" : "workspace-subtitles"}`}
+      >
+        <nav
+          className="tool-rail workspace-section"
+          aria-label={
+            workspace === "thumbnail" && p
+              ? "Herramientas de miniatura"
+              : "Herramientas de subtítulos"
+          }
+        >
+          {(workspace === "thumbnail" && p
+            ? [
+                ["image", "Imagen"],
+                ["template", "Plantillas"],
+                ["title", "Título"],
+              ]
+            : [
+                ["text", "Subtítulos"],
+                ["styles", "Estilos"],
+                ["script", "Guion"],
+                ["ai", "Revisión IA"],
+              ]
+          ).map(([id, label]) => (
             <button
               key={id}
-              className={panel === id ? "active" : ""}
-              onClick={() => setPanel(id)}
-              aria-pressed={panel === id}
+              className={
+                (
+                  workspace === "thumbnail"
+                    ? editorUi.coverSection === id
+                    : panel === id
+                )
+                  ? "active"
+                  : ""
+              }
+              onClick={() =>
+                workspace === "thumbnail" && p
+                  ? selectCoverSection(id)
+                  : setPanel(id)
+              }
+              aria-pressed={
+                workspace === "thumbnail" && p
+                  ? editorUi.coverSection === id
+                  : panel === id
+              }
             >
               <span>
-                {id === "cover" ? (
-                  <svg
-                    width="23"
-                    height="23"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <rect x="3" y="3" width="18" height="18" rx="3" />
-                    <circle cx="8" cy="8" r="1.5" />
-                    <path d="m3 17 5-5 4 4 4-6 5 7" />
-                  </svg>
-                ) : (
-                  icon
-                )}
+                <AppIcon name={id} />
               </span>
               {label}
             </button>
@@ -614,394 +914,432 @@ function App() {
           <span className="rail-local">LOCAL</span>
         </nav>
         <aside
+          ref={inspector}
+          onScroll={() => {
+            if (p && inspector.current)
+              inspectorScroll.current[p.id + ":" + workspace] =
+                inspector.current.scrollTop;
+          }}
           className="inspector"
           aria-label="Panel de herramientas"
           tabIndex={0}
         >
-          <div className="inspector-heading">
-            <h2>
-              {
-                (
-                  {
-                    projects: "Tus videos",
-                    styles: "Estilos",
-                    cover: "Miniatura",
-                    text: "Subtítulos",
-                    script: "Guion original",
-                    ai: "Revisión con IA",
-                  } as Record<string, string>
-                )[panel]
-              }
-            </h2>
-            <span className="inspector-badge">AnimaTX</span>
-          </div>
-          {panel === "ai" && (
-            <GeminiControls
-              configured={geminiConfigured}
-              busy={busy}
-              setBusy={setBusy}
-              onConfigure={() => setShowGeminiSettings(true)}
-            />
-          )}
-          {p && (
-            <div hidden={panel !== "ai"}>
-              <GeminiPanel
+          <div
+            className="workspace-section"
+            hidden={workspace === "thumbnail" && !!p}
+          >
+            <div className="inspector-heading">
+              <h2>
+                {
+                  (
+                    {
+                      projects: "Tus videos",
+                      styles: "Estilos",
+                      text: "Subtítulos",
+                      script: "Guion original",
+                      ai: "Revisión con IA",
+                    } as Record<string, string>
+                  )[panel]
+                }
+              </h2>
+              <span className="inspector-badge">AnimaTX</span>
+            </div>
+            {panel === "ai" && (
+              <GeminiControls
                 configured={geminiConfigured}
-                project={p}
-                language={language}
                 busy={busy}
                 setBusy={setBusy}
-                onApply={(words) => edit({ ...p, words })}
+                onConfigure={() => setShowGeminiSettings(true)}
               />
-            </div>
-          )}
-          {panel === "ai" ? (
-            <></>
-          ) : panel === "projects" ? (
-            <>
-              <label className="upload">
-                ＋ Subir video
-                <input
-                  type="file"
-                  accept="video/*"
-                  disabled={busy}
-                  onChange={(e) => {
-                    upload(e.target.files?.[0]);
-                    e.target.value = "";
-                    setPanel("text");
-                  }}
-                />
-              </label>
-              <small>Hasta 3 minutos · 500 MB</small>
-              <div className="section-title">
-                PROYECTOS <span>{projects.length}</span>
-              </div>
-              <div className="projects">
-                {projects.map((item) => (
-                  <div className="project-list-row" key={item.id}>
-                    <button
-                      disabled={busy}
-                      className={p?.id === item.id ? "selected" : ""}
-                      onClick={() => openProject(item)}
-                    >
-                      <span>▸</span>
-                      <div>
-                        {item.name}
-                        <small>
-                          {item.duration.toFixed(1)} s · {item.words.length}{" "}
-                          palabras
-                        </small>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="delete-project-button"
-                      disabled={busy}
-                      aria-label={`Eliminar proyecto ${item.name}`}
-                      title="Eliminar proyecto"
-                      onClick={() => setProjectToDelete(item)}
-                    >
-                      <svg
-                        width="17"
-                        height="17"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.7"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
-                      </svg>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : p ? (
-            <>
-              {panel === "cover" && (
-                <CoverPanel
-                  selectedLine={selectedCoverLine}
-                  onSelectLine={selectCoverLine}
-                  section={editorUi.coverSection}
-                  onSectionChange={(value) =>
-                    setEditorUi("coverSection", value)
-                  }
-                  safeGuide={coverGuideEnabled}
-                  titleBounds={coverTitleBounds}
+            )}
+            {p && (
+              <div hidden={panel !== "ai"}>
+                <GeminiPanel
+                  configured={geminiConfigured}
                   project={p}
-                  disabled={busy}
-                  onChange={(cover) => edit({ ...p, cover })}
+                  language={language}
+                  busy={busy}
+                  setBusy={setBusy}
+                  onApply={(words) => edit({ ...p, words })}
                 />
-              )}
-              {panel === "styles" && (
-                <>
-                  <PanelTabs
-                    label="Opciones de estilo"
-                    items={[
-                      ["templates", "Plantillas"],
-                      ["customize", "Personalizar"],
-                    ]}
-                    value={styleTab}
-                    onChange={setStyleTab}
-                    panelIds={{
-                      templates: "style-templates",
-                      customize: "style-customize",
+              </div>
+            )}
+            {panel === "ai" ? (
+              <></>
+            ) : panel === "projects" ? (
+              <>
+                <label className="upload">
+                  ＋ Subir video
+                  <input
+                    type="file"
+                    accept="video/*"
+                    disabled={busy}
+                    onChange={(e) => {
+                      upload(e.target.files?.[0]);
+                      e.target.value = "";
+                      setPanel("text");
                     }}
                   />
-                  <div
-                    id="style-templates"
-                    role="tabpanel"
-                    aria-label="Plantillas"
-                    hidden={styleTab !== "templates"}
-                  >
-                    <Templates
-                      project={p}
-                      disabled={busy}
-                      onApply={(style, name) => {
-                        edit({ ...p, style });
-                        setMessage(`Plantilla ${name} aplicada.`);
+                </label>
+                <small>Hasta 3 minutos · 500 MB</small>
+                <div className="section-title">
+                  PROYECTOS <span>{projects.length}</span>
+                </div>
+                <div className="projects">
+                  {projects.map((item) => (
+                    <div className="project-list-row" key={item.id}>
+                      <button
+                        disabled={busy}
+                        className={p?.id === item.id ? "selected" : ""}
+                        onClick={() => openProject(item)}
+                      >
+                        <span>▸</span>
+                        <div>
+                          {item.name}
+                          <small>
+                            {item.duration.toFixed(1)} s · {item.words.length}{" "}
+                            palabras
+                          </small>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="delete-project-button"
+                        disabled={busy}
+                        aria-label={`Eliminar proyecto ${item.name}`}
+                        title="Eliminar proyecto"
+                        onClick={() => setProjectToDelete(item)}
+                      >
+                        <svg
+                          width="17"
+                          height="17"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                        </svg>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : p ? (
+              <>
+                {panel === "styles" && (
+                  <>
+                    <PanelTabs
+                      label="Opciones de estilo"
+                      items={[
+                        ["templates", "Plantillas"],
+                        ["customize", "Personalizar"],
+                      ]}
+                      value={styleTab}
+                      onChange={setStyleTab}
+                      panelIds={{
+                        templates: "style-templates",
+                        customize: "style-customize",
                       }}
                     />
-                    <button
-                      className="add"
-                      onClick={() => setStyleTab("customize")}
+                    <div
+                      id="style-templates"
+                      role="tabpanel"
+                      aria-label="Plantillas"
+                      hidden={styleTab !== "templates"}
                     >
-                      Personalizar estilo ↗
-                    </button>
-                  </div>
-                  <div
-                    id="style-customize"
-                    role="tabpanel"
-                    aria-label="Personalizar"
-                    hidden={styleTab !== "customize"}
-                    className="settings"
-                  >
-                    <StylePanel
-                      section={editorUi.styleSection}
-                      onSectionChange={(value) =>
-                        setEditorUi("styleSection", value)
-                      }
-                      selectedLine={editorUi.selectedLine}
-                      onLineChange={(value) =>
-                        setEditorUi("selectedLine", value)
-                      }
-                      safeGuide={safeGuide}
-                      captionBounds={captionBounds}
-                      style={p.style}
-                      disabled={busy}
-                      onChange={(style) => edit({ ...p, style })}
-                    />
-                  </div>
-                </>
-              )}
-              {panel === "script" && (
-                <ScriptPanel
-                  onAlign={() => job("align")}
-                  project={p}
-                  disabled={busy}
-                  onApply={(words) => edit({ ...p, words })}
-                  onChange={(script) => edit({ ...p, script })}
-                  onSeek={(seconds) =>
-                    player.current?.seekTo(Math.floor(seconds * 30))
-                  }
-                />
-              )}
-              {panel === "text" && (
-                <div className="transcript">
-                  <PanelTabs
-                    label="Opciones de subtítulos"
-                    items={[
-                      ["text", "Texto y tiempos"],
-                      ["phrases", "Frases"],
-                    ]}
-                    value={subtitleTab}
-                    onChange={setSubtitleTab}
-                    panelIds={{
-                      text: "subtitle-content",
-                      phrases: "subtitle-content",
-                    }}
-                  />
-                  <div
-                    id="subtitle-content"
-                    role="tabpanel"
-                    aria-label={
-                      subtitleTab === "phrases" ? "Frases" : "Texto y tiempos"
-                    }
-                  >
-                    <div hidden={subtitleTab !== "text"}>
-                      {" "}
-                      <div className="generation-bar">
-                        <select
-                          aria-label="Idioma de transcripción"
-                          disabled={busy}
-                          value={language}
-                          onChange={(e) => setLanguage(e.target.value)}
-                        >
-                          <option value="es">Español</option>
-                          <option value="en">Inglés</option>
-                          <option value="pt">Portugués</option>
-                        </select>
-                        <button disabled={busy} onClick={requestTranscription}>
-                          ✦ Transcribir
-                        </button>
-                      </div>
-                    </div>
-                    <SubtitleFiles
-                      key={p.id}
-                      project={p}
-                      disabled={busy}
-                      onImport={(words) =>
-                        edit(applyImportedSubtitles(p, words))
-                      }
-                    />
-                    <div hidden={subtitleTab !== "phrases"}>
-                      <CaptionBlocksPanel
-                        key={`blocks-${p.id}`}
+                      <Templates
                         project={p}
                         disabled={busy}
-                        onChange={(words) => edit({ ...p, words })}
-                        onSeek={(seconds) =>
-                          player.current?.seekTo(
-                            Math.floor(
-                              Math.max(
-                                0,
-                                seconds - (p.style.captionLeadMs ?? 150) / 1000,
-                              ) * 30,
-                            ),
-                          )
-                        }
+                        onApply={(style, name) => {
+                          edit({ ...p, style });
+                          setMessage(`Plantilla ${name} aplicada.`);
+                        }}
                       />
+                      <EmphasisPanel
+                        key={p.id}
+                        project={p}
+                        disabled={busy}
+                        onChange={edit}
+                      />
+                      <button
+                        className="add"
+                        onClick={() => setStyleTab("customize")}
+                      >
+                        Personalizar estilo
+                      </button>
                     </div>
-                    <div hidden={subtitleTab !== "text"}>
-                      <CaptionSyncControl
+                    <div
+                      id="style-customize"
+                      role="tabpanel"
+                      aria-label="Personalizar"
+                      hidden={styleTab !== "customize"}
+                      className="settings"
+                    >
+                      <StylePanel
+                        section={editorUi.styleSection}
+                        onSectionChange={(value) =>
+                          setEditorUi("styleSection", value)
+                        }
+                        selectedLine={editorUi.selectedLine}
+                        onLineChange={(value) =>
+                          setEditorUi("selectedLine", value)
+                        }
+                        safeGuide={safeGuide}
+                        captionBounds={captionBounds}
                         style={p.style}
                         disabled={busy}
                         onChange={(style) => edit({ ...p, style })}
                       />
                     </div>
+                  </>
+                )}
+                {panel === "script" && (
+                  <ScriptPanel
+                    onAlign={() => job("align")}
+                    project={p}
+                    disabled={busy}
+                    onApply={(words) => edit({ ...p, words })}
+                    onChange={(script) => edit({ ...p, script })}
+                    onSeek={(seconds) =>
+                      player.current?.seekTo(Math.floor(seconds * 30))
+                    }
+                  />
+                )}
+                {panel === "text" && (
+                  <div className="transcript">
+                    <PanelTabs
+                      label="Opciones de subtítulos"
+                      items={[
+                        ["text", "Texto y tiempos"],
+                        ["phrases", "Frases"],
+                      ]}
+                      value={subtitleTab}
+                      onChange={setSubtitleTab}
+                      panelIds={{
+                        text: "subtitle-content",
+                        phrases: "subtitle-content",
+                      }}
+                    />
                     <div
-                      hidden={subtitleTab === "phrases"}
-                      className="transcript-editor transcript-unified"
+                      id="subtitle-content"
+                      role="tabpanel"
+                      aria-label={
+                        subtitleTab === "phrases" ? "Frases" : "Texto y tiempos"
+                      }
                     >
-                      {" "}
-                      <div className="section-title">
-                        PALABRAS <span>tiempos en segundos</span>
-                      </div>
-                      <div className="word-head" aria-hidden="true">
-                        <span>Palabra</span>
-                        <span>Inicio</span>
-                        <span>Fin</span>
-                        <span />
-                      </div>
-                      <fieldset disabled={busy} className="word-list">
-                        {p.words.map((w, index) => (
-                          <div
-                            className={`word ${textEditRequest?.id === w.id ? "word-highlighted" : ""}`}
-                            key={w.id}
+                      <div hidden={subtitleTab !== "text"}>
+                        {" "}
+                        <div className="generation-bar">
+                          <select
+                            aria-label="Idioma de transcripción"
+                            disabled={busy}
+                            value={language}
+                            onChange={(e) => setLanguage(e.target.value)}
                           >
-                            <input
-                              ref={(node) => {
-                                if (node) wordInputs.current.set(w.id, node);
-                                else wordInputs.current.delete(w.id);
-                              }}
-                              aria-label="Palabra"
-                              value={w.text}
-                              onFocus={() => {
-                                player.current?.seekTo(
-                                  Math.floor(w.start * 30),
-                                );
-                              }}
-                              onChange={(e) =>
-                                updateWord(w.id, { text: e.target.value })
-                              }
-                            />
-                            <label className="word-time">
+                            <option value="es">Español</option>
+                            <option value="en">Inglés</option>
+                            <option value="pt">Portugués</option>
+                          </select>
+                          <button
+                            disabled={busy}
+                            onClick={requestTranscription}
+                          >
+                            ✦ Transcribir
+                          </button>
+                        </div>
+                      </div>
+                      <SubtitleFiles
+                        key={p.id}
+                        project={p}
+                        disabled={busy}
+                        onImport={(words) =>
+                          edit(applyImportedSubtitles(p, words))
+                        }
+                      />
+                      <div hidden={subtitleTab !== "phrases"}>
+                        <CaptionBlocksPanel
+                          key={`blocks-${p.id}`}
+                          project={p}
+                          disabled={busy}
+                          onChange={(words) => edit({ ...p, words })}
+                          onSeek={(seconds) =>
+                            player.current?.seekTo(
+                              Math.floor(
+                                Math.max(
+                                  0,
+                                  seconds -
+                                    (p.style.captionLeadMs ?? 150) / 1000,
+                                ) * 30,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                      <div hidden={subtitleTab !== "text"}>
+                        <CaptionSyncControl
+                          style={p.style}
+                          disabled={busy}
+                          onChange={(style) => edit({ ...p, style })}
+                        />
+                      </div>
+                      <div
+                        hidden={subtitleTab === "phrases"}
+                        className="transcript-editor transcript-unified"
+                      >
+                        {" "}
+                        <div className="section-title">
+                          PALABRAS <span>tiempos en segundos</span>
+                        </div>
+                        <div className="word-head" aria-hidden="true">
+                          <span>Palabra</span>
+                          <span>Inicio</span>
+                          <span>Fin</span>
+                          <span />
+                        </div>
+                        <fieldset disabled={busy} className="word-list">
+                          {p.words.map((w, index) => (
+                            <div
+                              className={`word ${textEditRequest?.id === w.id ? "word-highlighted" : ""}`}
+                              key={w.id}
+                            >
                               <input
-                                aria-label="Inicio"
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                value={w.start}
+                                ref={(node) => {
+                                  if (node) wordInputs.current.set(w.id, node);
+                                  else wordInputs.current.delete(w.id);
+                                }}
+                                aria-label="Palabra"
+                                value={w.text}
+                                onFocus={() => {
+                                  player.current?.seekTo(
+                                    Math.floor(w.start * 30),
+                                  );
+                                }}
                                 onChange={(e) =>
-                                  updateWord(w.id, { start: +e.target.value })
+                                  updateWord(w.id, { text: e.target.value })
                                 }
                               />
-                            </label>
-                            <label className="word-time">
-                              <input
-                                aria-label="Fin"
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                value={w.end}
-                                onChange={(e) =>
-                                  updateWord(w.id, { end: +e.target.value })
-                                }
-                              />
-                            </label>
-                            <div className="word-actions">
-                              {subtitleTab === "text" && (
+                              <label className="word-time">
+                                <input
+                                  aria-label="Inicio"
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={w.start}
+                                  onChange={(e) =>
+                                    updateWord(w.id, { start: +e.target.value })
+                                  }
+                                />
+                              </label>
+                              <label className="word-time">
+                                <input
+                                  aria-label="Fin"
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={w.end}
+                                  onChange={(e) =>
+                                    updateWord(w.id, { end: +e.target.value })
+                                  }
+                                />
+                              </label>
+                              <div className="word-actions">
+                                {subtitleTab === "text" && (
+                                  <button
+                                    type="button"
+                                    className="insert-word-button"
+                                    aria-label={`Insertar palabra después de ${w.text}`}
+                                    title="Agregar palabra debajo"
+                                    onClick={() => addWord(index + 1, w.id)}
+                                  >
+                                    ＋
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  className="insert-word-button"
-                                  aria-label={`Insertar palabra después de ${w.text}`}
-                                  title="Agregar palabra debajo"
-                                  onClick={() => addWord(index + 1, w.id)}
+                                  aria-label="Eliminar palabra"
+                                  onClick={() =>
+                                    edit({
+                                      ...p,
+                                      words: p.words.filter(
+                                        (x) => x.id !== w.id,
+                                      ),
+                                    })
+                                  }
                                 >
-                                  ＋
+                                  ×
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                aria-label="Eliminar palabra"
-                                onClick={() =>
-                                  edit({
-                                    ...p,
-                                    words: p.words.filter((x) => x.id !== w.id),
-                                  })
-                                }
-                              >
-                                ×
-                              </button>
+                              </div>
                             </div>
-                          </div>
-                        ))}
-                        {!p.words.length && (
-                          <p className="empty-text">
-                            Genera los subtítulos o agrega tu primera palabra.
-                          </p>
-                        )}
-                      </fieldset>
-                      <button
-                        disabled={busy}
-                        className="add"
-                        onClick={() =>
-                          addWord(p.words.length, p.words.at(-1)?.id)
-                        }
-                      >
-                        ＋ Agregar al final
-                      </button>
+                          ))}
+                          {!p.words.length && (
+                            <p className="empty-text">Sin subtítulos</p>
+                          )}
+                        </fieldset>
+                        <button
+                          disabled={busy}
+                          className="add"
+                          onClick={() =>
+                            addWord(p.words.length, p.words.at(-1)?.id)
+                          }
+                        >
+                          ＋ Agregar al final
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="panel-empty">
-              <span>▤</span>
-              <h3>Todo empieza con tu video</h3>
-              <p>
-                Sube un video o abre uno de tus proyectos para editar sus
-                subtítulos.
-              </p>
-              <button onClick={() => setPanel("projects")}>
-                Ver mis videos ↗
-              </button>
+                )}
+              </>
+            ) : (
+              <div className="panel-empty">
+                <span>▤</span>
+                <h3>Todo empieza con tu video</h3>
+                <button
+                  onClick={() => {
+                    void goHome();
+                  }}
+                >
+                  Mis videos
+                </button>
+              </div>
+            )}
+          </div>
+          <div
+            className="workspace-section"
+            hidden={workspace !== "thumbnail" || !p}
+          >
+            <div className="inspector-heading">
+              <h2>
+                {{
+                  image: "Imagen",
+                  template: "Plantillas",
+                  title: "Título",
+                }[editorUi.coverSection] ?? "Miniatura"}
+              </h2>
+              <span className="inspector-badge">Miniatura</span>
             </div>
-          )}
+            {p && (
+              <CoverPanel
+                workspaceLayout
+                key={p.id}
+                geminiConfigured={geminiConfigured}
+                onConfigureGemini={() => setShowGeminiSettings(true)}
+                selectedLine={selectedCoverLine}
+                onSelectLine={selectCoverLine}
+                section={editorUi.coverSection}
+                onSectionChange={selectCoverSection}
+                safeGuide={coverGuideEnabled}
+                titleBounds={coverTitleBounds}
+                titleLayout={coverTitleLayout}
+                project={p}
+                disabled={busy}
+                onChange={(cover) => edit({ ...p, cover })}
+              />
+            )}
+          </div>
         </aside>
         <section
           className="studio-stage"
@@ -1029,7 +1367,7 @@ function App() {
                   {error}
                 </div>
               )}
-              {download && (
+              {download && workspace === "subtitles" && (
                 <a className="download" href={download} download>
                   ↓ Descargar video exportado
                 </a>
@@ -1039,8 +1377,14 @@ function App() {
           {p ? (
             <>
               <div className="stage-canvas">
-                {panel === "cover" && (
+                <div
+                  className="workspace-preview workspace-section"
+                  hidden={workspace !== "thumbnail"}
+                >
                   <CoverPreview
+                    downloadRef={coverPreview}
+                    onDownloadStateChange={setCoverDownload}
+                    externalControls
                     selectedLine={selectedCoverLine}
                     onSelectLine={selectCoverLine}
                     safeGuide={coverGuideEnabled}
@@ -1051,8 +1395,11 @@ function App() {
                     disabled={busy}
                     onChange={(cover) => edit({ ...p, cover })}
                   />
-                )}
-                <div className="video-preview-slot" hidden={panel === "cover"}>
+                </div>
+                <div
+                  className="video-preview-slot workspace-section"
+                  hidden={workspace === "thumbnail"}
+                >
                   <PreviewViewport
                     key={p.id}
                     width={p.width}
@@ -1095,17 +1442,31 @@ function App() {
                   </PreviewViewport>
                 </div>
               </div>
-              <Timeline
-                onEditWord={(id) => {
-                  setSubtitleTab("text");
-                  setTextEditRequest({ id });
-                  setPanel("text");
-                }}
-                onChange={(words) => edit({ ...p, words })}
+              <div
+                className="workspace-section"
+                hidden={workspace === "thumbnail"}
+              >
+                <Timeline
+                  active={!home && workspace === "subtitles"}
+                  onEditWord={(id) => {
+                    setSubtitleTab("text");
+                    setTextEditRequest({ id });
+                    setPanel("text");
+                  }}
+                  onChange={(words) => edit({ ...p, words })}
+                  key={p.id}
+                  project={p}
+                  player={player}
+                  disabled={busy}
+                />
+              </div>
+              <CoverTimeline
                 key={p.id}
                 project={p}
-                player={player}
+                player={coverPlayer}
+                active={!home && workspace === "thumbnail"}
                 disabled={busy}
+                onChange={(cover) => edit({ ...projectRef.current!, cover })}
               />
             </>
           ) : (
@@ -1119,11 +1480,6 @@ function App() {
                 <br />
                 palabra cuente.
               </h1>
-              <p>
-                Subtítulos animados. Tu estilo.
-                <br />
-                Todo desde tu computadora.
-              </p>
               <label className="primary upload">
                 ＋ Seleccionar video
                 <input

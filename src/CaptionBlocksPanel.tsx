@@ -118,10 +118,6 @@ export function CaptionBlocksPanel({
   return (
     <details className="caption-block-panel" open>
       <summary>Frases y bloques · {blocks.length}</summary>
-      <p>
-        Al ajustar un bloque se fijan los cortes actuales. Se conservan al
-        cambiar la plantilla. Puedes deshacer con Ctrl + Z.
-      </p>
       <button
         disabled={disabled || !project.words.some((w) => w.cueId)}
         onClick={() =>

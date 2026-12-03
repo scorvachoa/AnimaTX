@@ -11,12 +11,16 @@ import { editWordTiming } from "./timeline-edit.mjs";
 import { filmstripTiles } from "./filmstrip.mjs";
 export function Timeline({
   project,
+  mode = "subtitles",
+  active = true,
   player,
   disabled,
   onChange,
   onEditWord,
 }: {
   project: Project;
+  mode?: "subtitles" | "frames";
+  active?: boolean;
   player: RefObject<PlayerRef | null>;
   disabled: boolean;
   onChange: (words: Word[]) => void;
@@ -50,7 +54,12 @@ export function Timeline({
         if (live) setAssets(j);
       })
       .catch(() => {
-        if (live) setAssetError("No se pudo cargar la vista del audio.");
+        if (live)
+          setAssetError(
+            mode === "frames"
+              ? "No se pudieron cargar los fotogramas."
+              : "No se pudo cargar la vista del audio.",
+          );
       });
     return () => {
       live = false;
@@ -71,7 +80,11 @@ export function Timeline({
     left: number;
     top: number;
   } | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const savedScroll = useRef(0);
   function measureStrip() {
+    if (!activeRef.current || !scroller.current?.clientWidth) return;
     if (scroller.current && content.current)
       setStripView({
         width: content.current.getBoundingClientRect().width,
@@ -85,6 +98,14 @@ export function Timeline({
     if (scroller.current) observer.observe(scroller.current);
     return () => observer.disconnect();
   }, [zoom]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const restore = requestAnimationFrame(() => {
+      measureStrip();
+      if (scroller.current) scroller.current.scrollLeft = savedScroll.current;
+    });
+    return () => cancelAnimationFrame(restore);
+  }, [active]);
   const thumbAspect =
     (assets?.thumbnailWidth ?? project.width) /
     (assets?.thumbnailHeight ?? project.height);
@@ -142,14 +163,27 @@ export function Timeline({
       anchor.current = null;
     }
   }, [zoom]);
+  const centeredFrame = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (!playing || !scroller.current || !content.current) return;
+    if (!active || !scroller.current || !content.current || !stripView.viewport)
+      return;
+    if (!playing && (mode !== "frames" || centeredFrame.current === frame))
+      return;
+    centeredFrame.current = frame;
     // Half a viewport of space on either side keeps even the first and
     // last frames centered without changing the time coordinates of clips.
     scroller.current.scrollLeft =
       Math.min(1, frame / 30 / project.duration) *
       content.current.getBoundingClientRect().width;
-  }, [frame, playing, zoom, stripView.viewport, project.duration]);
+  }, [
+    frame,
+    playing,
+    zoom,
+    stripView.viewport,
+    project.duration,
+    mode,
+    active,
+  ]);
   useEffect(() => {
     const target = section.current;
     if (!target) return;
@@ -267,7 +301,7 @@ export function Timeline({
   useEffect(() => {
     const target = player.current;
     if (!target) return;
-    setFrame(0);
+    setFrame(target.getCurrentFrame());
     setPlaying(false);
     const update = (e: { detail: { frame: number } }) =>
         setFrame(e.detail.frame),
@@ -294,9 +328,10 @@ export function Timeline({
         ),
       ),
     );
+  const tickCount = mode === "frames" && stripView.viewport < 450 ? 4 : 10;
   const ticks = Array.from(
-    { length: 11 },
-    (_, i) => (project.duration * i) / 10,
+    { length: tickCount + 1 },
+    (_, i) => (project.duration * i) / tickCount,
   );
   const lead = (project.style.captionLeadMs ?? 150) / 1000;
   const timecode = (seconds: number) => {
@@ -315,16 +350,25 @@ export function Timeline({
   return (
     <section
       ref={section}
-      className={`timeline ${compact ? "timeline-compact" : ""}`}
-      aria-label="Línea de tiempo"
+      className={`timeline ${compact ? "timeline-compact" : ""} ${mode === "frames" ? "timeline-frames" : ""}`}
+      aria-label={
+        mode === "frames" ? "Elegir fotograma de miniatura" : "Línea de tiempo"
+      }
     >
       <div className="timeline-toolbar">
-        <span className="track-title">Línea de tiempo </span>
+        <span className="track-title">
+          {mode === "frames" ? "Fotograma de miniatura" : "Línea de tiempo"}
+        </span>
         <div className="transport">
-          <button aria-label="Volver al inicio" onClick={() => seek(0)}>
+          <button
+            disabled={disabled}
+            aria-label="Volver al inicio"
+            onClick={() => seek(0)}
+          >
             ⏮
           </button>
           <button
+            disabled={disabled}
             className="play-toggle"
             title="Reproducir / pausar (Espacio)"
             aria-keyshortcuts="Space"
@@ -378,6 +422,7 @@ export function Timeline({
         </div>
       </div>
       <input
+        disabled={disabled}
         className="time-scrubber"
         aria-label="Posición del video"
         type="range"
@@ -386,32 +431,38 @@ export function Timeline({
         value={frame}
         onChange={(e) => player.current?.seekTo(+e.target.value)}
       />
-      <div className="timing-selection" role="status">
-        {selectedWord ? (
-          <>
-            <strong>{selectedWord.text}</strong> {selectedWord.start.toFixed(2)}{" "}
-            → {selectedWord.end.toFixed(2)} s{" "}
-            <span>Flechas: 1 fotograma · Shift: 10</span>
-          </>
-        ) : (
-          <span>Selecciona una palabra para ajustar sus tiempos.</span>
-        )}
-        {undo && (
-          <button
-            disabled={disabled || JSON.stringify(project.words) !== undo.after}
-            onClick={() => {
-              onChange(undo.before);
-              setUndo(null);
-            }}
-          >
-            Deshacer ajuste
-          </button>
-        )}
-      </div>
+      {mode !== "frames" && (
+        <div className="timing-selection" role="status">
+          {selectedWord ? (
+            <>
+              <strong>{selectedWord.text}</strong>{" "}
+              {selectedWord.start.toFixed(2)} → {selectedWord.end.toFixed(2)}{" "}
+              s{" "}
+            </>
+          ) : (
+            <span />
+          )}
+          {undo && (
+            <button
+              disabled={
+                disabled || JSON.stringify(project.words) !== undo.after
+              }
+              onClick={() => {
+                onChange(undo.before);
+                setUndo(null);
+              }}
+            >
+              Deshacer ajuste
+            </button>
+          )}
+        </div>
+      )}
       <div
         ref={scroller}
         className="timeline-scroll"
         onScroll={() => {
+          if (!activeRef.current) return;
+          savedScroll.current = scroller.current?.scrollLeft ?? 0;
           measureStrip();
           setHoverFrame(null);
         }}
@@ -433,7 +484,7 @@ export function Timeline({
               className="time-ruler"
               title="Arrastra para recorrer el video"
               onPointerDown={(e) => {
-                if (e.button !== 0) return;
+                if (disabled || e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 player.current?.pause();
                 scrub(e);
@@ -443,86 +494,93 @@ export function Timeline({
               }}
             >
               {ticks.map((t, i) => (
-                <span key={i} style={{ left: `${i * 10}%` }}>
-                  {timecode(t).slice(0, 5)}
+                <span key={i} style={{ left: `${(i / tickCount) * 100}%` }}>
+                  {mode === "frames" && project.duration < 10
+                    ? `${t.toFixed(1)}s`
+                    : timecode(t).slice(0, 5)}
                 </span>
               ))}
             </div>
-            <div className="caption-track" aria-label="Palabras de subtítulos">
-              {visibleWords.map((w) => {
-                const start = Math.max(0, w.start - lead),
-                  end = Math.max(0, w.end - lead);
-                if (end <= start) return null;
-                return (
-                  <button
-                    className={`timing-clip ${selected === w.id ? "selected" : ""}`}
-                    disabled={disabled}
-                    title={`${w.text} · ${start.toFixed(2)} s`}
-                    aria-label={`Ir a ${w.text}`}
-                    key={w.id}
-                    style={{
-                      left: `${(start / project.duration) * 100}%`,
-                      width: `${((end - start) / project.duration) * 100}%`,
-                    }}
-                    onPointerDown={(event) => begin(event, w.id, "move")}
-                    onPointerMove={updateDrag}
-                    onPointerUp={endDrag}
-                    onPointerCancel={() => {
-                      dragging.current = null;
-                      setDraft(null);
-                    }}
-                    onDoubleClick={(event) => {
-                      if (disabled) return;
-                      event.stopPropagation();
-                      player.current?.pause();
-                      setSelected(w.id);
-                      onEditWord(w.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !disabled) {
-                        event.preventDefault();
+            {mode !== "frames" && (
+              <div
+                className="caption-track"
+                aria-label="Palabras de subtítulos"
+              >
+                {visibleWords.map((w) => {
+                  const start = Math.max(0, w.start - lead),
+                    end = Math.max(0, w.end - lead);
+                  if (end <= start) return null;
+                  return (
+                    <button
+                      className={`timing-clip ${selected === w.id ? "selected" : ""}`}
+                      disabled={disabled}
+                      title={`${w.text} · ${start.toFixed(2)} s`}
+                      aria-label={`Ir a ${w.text}`}
+                      key={w.id}
+                      style={{
+                        left: `${(start / project.duration) * 100}%`,
+                        width: `${((end - start) / project.duration) * 100}%`,
+                      }}
+                      onPointerDown={(event) => begin(event, w.id, "move")}
+                      onPointerMove={updateDrag}
+                      onPointerUp={endDrag}
+                      onPointerCancel={() => {
+                        dragging.current = null;
+                        setDraft(null);
+                      }}
+                      onDoubleClick={(event) => {
+                        if (disabled) return;
+                        event.stopPropagation();
                         player.current?.pause();
                         setSelected(w.id);
                         onEditWord(w.id);
-                      } else keyboard(event, w.id, "move");
-                    }}
-                    onClick={(event) => {
-                      if (event.detail === 0) {
-                        setSelected(w.id);
-                        seek(start);
-                      }
-                    }}
-                  >
-                    <span
-                      className="resize-handle start"
-                      role="slider"
-                      tabIndex={disabled ? -1 : 0}
-                      aria-label={`Inicio de ${w.text}`}
-                      aria-valuemin={0}
-                      aria-valuemax={w.end}
-                      aria-valuenow={w.start}
-                      onPointerDown={(event) => begin(event, w.id, "start")}
-                      onKeyDown={(event) => keyboard(event, w.id, "start")}
-                    />
-                    <span className="clip-text">{w.text}</span>
-                    <span
-                      className="resize-handle end"
-                      role="slider"
-                      tabIndex={disabled ? -1 : 0}
-                      aria-label={`Fin de ${w.text}`}
-                      aria-valuemin={w.start}
-                      aria-valuemax={project.duration}
-                      aria-valuenow={w.end}
-                      onPointerDown={(event) => begin(event, w.id, "end")}
-                      onKeyDown={(event) => keyboard(event, w.id, "end")}
-                    />
-                  </button>
-                );
-              })}
-              {!project.words.length && (
-                <span>Genera subtítulos para ver las palabras aquí</span>
-              )}
-            </div>
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !disabled) {
+                          event.preventDefault();
+                          player.current?.pause();
+                          setSelected(w.id);
+                          onEditWord(w.id);
+                        } else keyboard(event, w.id, "move");
+                      }}
+                      onClick={(event) => {
+                        if (event.detail === 0) {
+                          setSelected(w.id);
+                          seek(start);
+                        }
+                      }}
+                    >
+                      <span
+                        className="resize-handle start"
+                        role="slider"
+                        tabIndex={disabled ? -1 : 0}
+                        aria-label={`Inicio de ${w.text}`}
+                        aria-valuemin={0}
+                        aria-valuemax={w.end}
+                        aria-valuenow={w.start}
+                        onPointerDown={(event) => begin(event, w.id, "start")}
+                        onKeyDown={(event) => keyboard(event, w.id, "start")}
+                      />
+                      <span className="clip-text">{w.text}</span>
+                      <span
+                        className="resize-handle end"
+                        role="slider"
+                        tabIndex={disabled ? -1 : 0}
+                        aria-label={`Fin de ${w.text}`}
+                        aria-valuemin={w.start}
+                        aria-valuemax={project.duration}
+                        aria-valuenow={w.end}
+                        onPointerDown={(event) => begin(event, w.id, "end")}
+                        onKeyDown={(event) => keyboard(event, w.id, "end")}
+                      />
+                    </button>
+                  );
+                })}
+                {!project.words.length && (
+                  <span>Genera subtítulos para ver las palabras aquí</span>
+                )}
+              </div>
+            )}
             <button
               className="video-track"
               aria-label={`Pista de video: ${project.name}. Haz clic para buscar.`}
@@ -552,6 +610,7 @@ export function Timeline({
               }}
               onPointerLeave={() => setHoverFrame(null)}
               onClick={(e) => {
+                if (disabled) return;
                 const box = e.currentTarget.getBoundingClientRect();
                 seek(((e.clientX - box.left) / box.width) * project.duration);
               }}
@@ -572,42 +631,46 @@ export function Timeline({
                 </span>
               )}
               <span className="video-track-name">▣ {project.name}</span>
-              {!assets && <small>Generando miniaturas…</small>}
-            </button>
-            <button
-              className="waveform-track"
-              aria-label="Forma de onda del audio: clic para buscar"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                seek(((e.clientX - r.left) / r.width) * project.duration);
-              }}
-            >
-              {assets?.hasAudio ? (
-                <svg
-                  viewBox={`0 0 ${assets.peaks.length} 30`}
-                  preserveAspectRatio="none"
-                  aria-label="Forma de onda real"
-                >
-                  <path
-                    d={assets.peaks
-                      .map(
-                        (peak, i) =>
-                          `M${i},${15 - peak * 14}V${15 + peak * 14}`,
-                      )
-                      .join(" ")}
-                    stroke="currentColor"
-                    strokeWidth="1"
-                  />
-                </svg>
-              ) : (
-                <span>
-                  {assetError ||
-                    (!assets
-                      ? "Preparando miniaturas y audio…"
-                      : "Video sin pista de audio")}
-                </span>
+              {!assets && (
+                <small>{assetError || "Generando miniaturas…"}</small>
               )}
             </button>
+            {mode !== "frames" && (
+              <button
+                className="waveform-track"
+                aria-label="Forma de onda del audio: clic para buscar"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  seek(((e.clientX - r.left) / r.width) * project.duration);
+                }}
+              >
+                {assets?.hasAudio ? (
+                  <svg
+                    viewBox={`0 0 ${assets.peaks.length} 30`}
+                    preserveAspectRatio="none"
+                    aria-label="Forma de onda real"
+                  >
+                    <path
+                      d={assets.peaks
+                        .map(
+                          (peak, i) =>
+                            `M${i},${15 - peak * 14}V${15 + peak * 14}`,
+                        )
+                        .join(" ")}
+                      stroke="currentColor"
+                      strokeWidth="1"
+                    />
+                  </svg>
+                ) : (
+                  <span>
+                    {assetError ||
+                      (!assets
+                        ? "Preparando miniaturas y audio…"
+                        : "Video sin pista de audio")}
+                  </span>
+                )}
+              </button>
+            )}
             <div
               className="playhead"
               title="Arrastra para recorrer el video"

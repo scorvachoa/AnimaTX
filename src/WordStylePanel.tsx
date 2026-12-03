@@ -1,6 +1,7 @@
 import React from "react";
 import { fonts, Project, Word } from "./Video";
 import { animations } from "./text-animations.mjs";
+import { ColorField } from "./ControlFields";
 export function WordStylePanel({
   project,
   selected,
@@ -37,14 +38,11 @@ export function WordStylePanel({
           </select>
         </label>
         <div className="inline-form">
-          <label>
-            Color
-            <input
-              type="color"
-              value={word.style?.color ?? project.style.color}
-              onChange={(e) => set("color", e.target.value)}
-            />
-          </label>
+          <ColorField
+            label="Color"
+            value={word.style?.color ?? project.style.color}
+            onChange={(value) => set("color", value)}
+          />
           <label>
             Tamaño
             <input

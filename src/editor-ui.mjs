@@ -10,9 +10,11 @@ const choices = {
   subtitleTab: ["text", "phrases"],
   styleSection: ["layout", "text", "position"],
   selectedLine: ["upper", "lower"],
-  coverSection: ["template", "title", "crop"],
+  coverSection: ["image", "template", "title"],
 };
 export function normalizeEditorUi(value) {
+  if (value?.coverSection === "crop")
+    value = { ...value, coverSection: "image" };
   return Object.fromEntries(
     Object.entries(editorUiDefaults).map(([key, fallback]) => [
       key,

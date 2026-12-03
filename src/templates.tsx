@@ -1,6 +1,6 @@
 import React from "react";
 import { subtitleTemplates, templateStyle } from "./templates-data.mjs";
-import { Project } from "./Video";
+import { Project, CaptionText } from "./Video";
 import { CustomTemplates } from "./CustomTemplates";
 export function Templates({
   project,
@@ -37,43 +37,63 @@ export function Templates({
             >
               <div
                 className={`template-art preset-${t.id}`}
-                style={{ background: t.background }}
+                style={{ background: "#25282e" }}
               >
                 <span className="template-tag">
                   {style.twoLines ? "2 LÍNEAS" : "1 LÍNEA"}
                 </span>
-                <div
-                  className="template-sample"
-                  style={{
-                    fontFamily: style.fontFamily,
-                    color: style.color,
-                    textTransform: style.uppercase ? "uppercase" : "none",
-                    fontSize: t.id === "cine" || t.id === "terminal" ? 13 : 16,
-                    letterSpacing: (style.letterSpacing ?? 0) * 0.2,
-                  }}
+                <svg
+                  className="template-render"
+                  viewBox="0 0 576 250"
+                  aria-hidden="true"
                 >
-                  {t.sample[0]}
-                  <br />
-                  <strong
-                    style={{
-                      fontFamily: style.twoLines
-                        ? style.secondFontFamily
-                        : style.fontFamily,
-                      color: style.twoLines
-                        ? style.secondColor
-                        : style.animation === "karaoke"
-                          ? style.activeColor
-                          : style.color,
-                      textTransform: (
-                        style.twoLines ? style.secondUppercase : style.uppercase
-                      )
-                        ? "uppercase"
-                        : "none",
-                    }}
-                  >
-                    {t.sample[1]}
-                  </strong>
-                </div>
+                  <foreignObject width="576" height="250">
+                    <div
+                      style={{ position: "relative", width: 576, height: 250 }}
+                    >
+                      <CaptionText
+                        time={1.8}
+                        project={{
+                          ...project,
+                          width: 576,
+                          height: 250,
+                          style: {
+                            ...templateStyle(t.id, 576),
+                            y: 50,
+                            wordsPerBlock: 4,
+                          },
+                          words: [
+                            {
+                              id: "sample-1",
+                              text: "Cada",
+                              start: 0,
+                              end: 0.5,
+                            },
+                            {
+                              id: "sample-2",
+                              text: "viaje",
+                              start: 0.5,
+                              end: 1,
+                              emphasis: true,
+                            },
+                            {
+                              id: "sample-3",
+                              text: "tiene",
+                              start: 1,
+                              end: 1.5,
+                            },
+                            {
+                              id: "sample-4",
+                              text: "historia",
+                              start: 1.5,
+                              end: 2,
+                            },
+                          ],
+                        }}
+                      />
+                    </div>
+                  </foreignObject>
+                </svg>
                 {selected && <span className="template-check">✓</span>}
               </div>
               <div className="template-info">

@@ -14,7 +14,7 @@ export function PreviewViewport({
   onGuideChange?: (enabled: boolean) => void;
 }) {
   const [settings, setSettings] = useState<PreviewGuideSettings>({
-    guide: true,
+    guide: false,
     grid: false,
     guideOpacity: 0.5,
     gridOpacity: 0.85,

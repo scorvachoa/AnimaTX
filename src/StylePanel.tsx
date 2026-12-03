@@ -1,3 +1,4 @@
+import { RangeField } from "./ControlFields";
 import React, { useState } from "react";
 import { PanelTabs } from "./PanelTabs";
 import { Project } from "./Video";
@@ -54,7 +55,7 @@ export function StylePanel({
           {axis === "x" ? "Posición horizontal" : "Posición vertical"}
           <output>
             {offset > 0 ? "+" : ""}
-            {offset.toFixed(1)}
+            {offset === 0 ? "0" : offset.toFixed(1)}
           </output>
           <input
             type="range"
@@ -144,18 +145,14 @@ export function StylePanel({
     max: number,
     step = 1,
   ) => (
-    <label>
-      {title}
-      <output>{value}</output>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => set(key, +e.target.value)}
-      />
-    </label>
+    <RangeField
+      label={title}
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(value) => set(key, value)}
+    />
   );
   function line(second: boolean) {
     return (
@@ -256,7 +253,7 @@ export function StylePanel({
                 else onChange({ ...s, twoLines: false });
               }}
             >
-              <option value="single">Una línea / ajuste automático</option>
+              <option value="single">Una línea</option>
               <option value="double">Dos líneas</option>
             </select>
           </label>
@@ -340,7 +337,7 @@ export function StylePanel({
                       )
                     }
                   >
-                    <option value="auto">Separación automática</option>
+                    <option value="auto">Automático</option>
                     {Array.from(
                       { length: Math.max(1, s.wordsPerBlock - 1) },
                       (_, i) => (

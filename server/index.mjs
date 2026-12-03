@@ -1,3 +1,6 @@
+import { describeLibraryProject } from "./project-library.mjs";
+import { installCoverImageRoutes } from "./cover-images.mjs";
+import { suggestCoverTitles } from "./cover-titles.mjs";
 import {
   resourcePolicy,
   requireFreeMemory,
@@ -169,9 +172,9 @@ app.post("/api/gemini/review", async (req, res, next) => {
         .status(409)
         .json({ error: "Ya hay una revisión de Gemini en curso." });
     const p = validateProject(req.body.project);
-    const config = await geminiConfig();
     reviewing = true;
     try {
+      const config = await geminiConfig();
       const edits = await reviewWithGemini({
         ...config,
         words: p.words,
@@ -186,6 +189,28 @@ app.post("/api/gemini/review", async (req, res, next) => {
     next(e);
   }
 });
+app.post("/api/gemini/cover-titles", async (req, res, next) => {
+  if (reviewing)
+    return res
+      .status(409)
+      .json({ error: "Ya hay una solicitud de Gemini en curso." });
+  reviewing = true;
+  try {
+    const project = validateProject(req.body.project);
+    const config = await geminiConfig();
+    const titles = await suggestCoverTitles({
+      ...config,
+      script: project.script,
+      words: project.words,
+      source: req.body.source,
+    });
+    res.json({ titles });
+  } catch (e) {
+    next(e);
+  } finally {
+    reviewing = false;
+  }
+});
 const jobLock = createJobLock();
 let bundled;
 const folder = (id) => {
@@ -194,6 +219,7 @@ const folder = (id) => {
 };
 const read = async (id) =>
   JSON.parse(await fs.readFile(path.join(folder(id), "project.json"), "utf8"));
+installCoverImageRoutes(app, { data, read, jobLock });
 const assetJobs = new Map();
 const deletingProjects = new Set();
 app.get("/api/projects/:id/assets", async (req, res, next) => {
@@ -334,11 +360,34 @@ app.get("/api/projects", async (req, res, next) => {
     const all = await Promise.all(
       names
         .filter((n) => /^[0-9a-f-]{36}$/.test(n))
-        .map((n) => read(n).catch(() => null)),
+        .map(async (n) => {
+          try {
+            return await describeLibraryProject(data, await read(n), {
+              excludeExports: [...jobs]
+                .filter(([, job]) => job.status !== "done")
+                .map(([id]) => `export-${id}.mp4`),
+            });
+          } catch {
+            return null;
+          }
+        }),
     );
     res.json(all.filter(Boolean));
   } catch (e) {
     next(e);
+  }
+});
+app.post("/api/projects/:id/open", async (req, res, next) => {
+  try {
+    const project = await read(req.params.id);
+    const lastOpenedAt = new Date().toISOString();
+    await fs.writeFile(
+      path.join(folder(project.id), "access.json"),
+      JSON.stringify({ lastOpenedAt }),
+    );
+    res.json({ lastOpenedAt });
+  } catch (error) {
+    next(error);
   }
 });
 app.post("/api/projects", upload.single("video"), async (req, res, next) => {

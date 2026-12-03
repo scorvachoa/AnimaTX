@@ -1,5 +1,7 @@
 import type { CoverLine } from "./cover-lines.mjs";
 export type CoverSettings = {
+  source?: "video" | "image";
+  image?: string;
   time: number;
   title: string;
   lines?: CoverLine[];
@@ -16,6 +18,10 @@ export type CoverSettings = {
   offsetX: number;
   offsetY: number;
 };
+export function applyCoverTitle(
+  cover: CoverSettings,
+  title: string,
+): CoverSettings;
 export const coverDefaults: CoverSettings;
 export function applyCoverTemplate(
   cover: CoverSettings,
@@ -24,6 +30,7 @@ export function applyCoverTemplate(
 export const coverTemplates: {
   id: string;
   name: string;
+  description: string;
   style: Partial<CoverSettings>;
 }[];
 export function validateCover(cover: unknown, duration: number): void;
@@ -41,7 +48,7 @@ export function wrapCoverTitle(
 ): string[];
 export function drawCover(
   canvas: HTMLCanvasElement,
-  video: HTMLVideoElement,
+  video: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
   cover: CoverSettings,
   safeGuide?: boolean,
   onLayout?: (layout: import("./cover-lines.mjs").CoverTextRect[]) => void,

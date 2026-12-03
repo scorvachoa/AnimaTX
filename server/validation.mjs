@@ -32,6 +32,9 @@ export function validateProject(p) {
     if (p.words[i].start < p.words[i - 1].end)
       throw Error("Las palabras deben estar ordenadas y no superponerse.");
   for (const w of p.words)
+    if (w.emphasis !== undefined && typeof w.emphasis !== "boolean")
+      throw Error("Destacado inválido");
+  for (const w of p.words)
     if (w.style !== undefined) {
       const s = w.style;
       if (!s || typeof s !== "object" || Array.isArray(s))
@@ -50,6 +53,23 @@ export function validateProject(p) {
     }
   const s = p.style;
   if (s) validateTextAppearance(s);
+  if (
+    s?.emphasisBackground !== undefined &&
+    !/^#[0-9a-f]{6}$/i.test(s.emphasisBackground)
+  )
+    throw Error("Fondo destacado inválido");
+  if (
+    s?.emphasisColor !== undefined &&
+    !/^#[0-9a-f]{6}$/i.test(s.emphasisColor)
+  )
+    throw Error("Color destacado inválido");
+  if (
+    s?.emphasisScale !== undefined &&
+    (!Number.isFinite(s.emphasisScale) ||
+      s.emphasisScale < 0.8 ||
+      s.emphasisScale > 1.5)
+  )
+    throw Error("Tamaño destacado inválido");
   if (
     s?.hidePunctuation !== undefined &&
     typeof s.hidePunctuation !== "boolean"
@@ -136,6 +156,7 @@ export function validateProject(p) {
     throw Error("Color inválido");
   for (const font of [
     s.fontFamily,
+    s.emphasisFontFamily,
     s.secondFontFamily,
     ...p.words.map((w) => w.style?.fontFamily),
   ])

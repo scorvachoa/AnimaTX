@@ -1,3 +1,4 @@
+import { RangeField, ColorField } from "./ControlFields";
 import React from "react";
 import { fonts, Project } from "./Video";
 import { animations } from "./text-animations.mjs";
@@ -31,33 +32,24 @@ export function LineTextControls({
     max: number,
     step = 1,
   ) => (
-    <label>
-      {label}
-      <output>
-        {name.endsWith("Opacity")
-          ? Math.round(value * 100) + "%"
-          : value.toFixed(step < 1 ? 1 : 0)}
-      </output>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(event) => onSet(key(name), +event.target.value)}
-      />
-    </label>
+    <RangeField
+      label={label}
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      percent={name.endsWith("Opacity")}
+      context={lineLabel ?? (second ? "línea inferior" : "línea superior")}
+      onChange={(value) => onSet(key(name), value)}
+    />
   );
   const color = (name: string, label: string, value: string) => (
-    <label className="text-color-control">
-      <span>{label}</span>
-      <input
-        type="color"
-        value={value}
-        aria-label={`${label} ${lineLabel ?? (second ? "línea inferior" : "línea superior")}`}
-        onChange={(event) => onSet(key(name), event.target.value)}
-      />
-    </label>
+    <ColorField
+      label={label}
+      value={value}
+      context={lineLabel ?? (second ? "línea inferior" : "línea superior")}
+      onChange={(value) => onSet(key(name), value)}
+    />
   );
   const effectToggle = (name: string, label: string, enabled: boolean) => (
     <div className="text-effect-header">

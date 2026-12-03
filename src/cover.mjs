@@ -1,5 +1,6 @@
 import {
   drawCoverLines,
+  getCoverLines,
   validateCoverLines,
   distributeCoverTitle,
 } from "./cover-lines.mjs";
@@ -159,85 +160,137 @@ const line = (text, fontFamily, fontSize, color, extra = {}) => ({
 });
 const designs = [
   [
-    line("HAZLO", "Impact", 140, "#ffffff"),
-    line("INCREÍBLE", "Impact", 166, "#e8ff59"),
+    line("5 DATOS", "Impact", 158, "#ffffff", {
+      textCase: "upper",
+      outlineSize: 7,
+      shadowSize: 16,
+    }),
+    line("QUE SORPRENDEN", "Impact", 114, "#e5ff64", {
+      textCase: "upper",
+      outlineSize: 6,
+    }),
   ],
   [
-    line("Una nueva", "Georgia", 62, "#fff2cc", {
-      italic: true,
+    line("Historias que", "Georgia", 68, "#f2dec2", {
       bold: false,
+      italic: true,
       outlineEnabled: false,
+      shadowSize: 9,
     }),
-    line("perspectiva", "Georgia", 112, "#ffffff", { outlineSize: 2 }),
-    line("EMPIEZA AQUÍ", "Arial", 38, "#e7be79", {
-      letterSpacing: 5,
+    line("merecen", "Georgia", 148, "#ffffff", {
+      outlineEnabled: false,
+      shadowSize: 10,
+    }),
+    line("SER CONTADAS", "Arial", 42, "#f0c889", {
+      textCase: "upper",
+      letterSpacing: 6,
       outlineEnabled: false,
     }),
   ],
   [
-    line("SIN LÍMITES", "Impact", 138, "#111111", {
+    line("MIRA MÁS ALLÁ", "Impact", 144, "#18252c", {
+      textCase: "upper",
       outlineEnabled: false,
       shadowEnabled: false,
     }),
   ],
   [
-    line("OTRA", "Arial", 66, "#ffffff", {
-      letterSpacing: 8,
+    line("OTRA FORMA DE", "Arial", 46, "#ffffff", {
+      letterSpacing: 5,
       outlineEnabled: false,
     }),
-    line("DIMENSIÓN", "Impact", 144, "#70ffff", {
-      shadowColor: "#00eaff",
+    line("VER EL MUNDO", "Impact", 128, "#9cfcff", {
+      outlineEnabled: false,
+      shadowColor: "#00d5eb",
+      shadowSize: 28,
       shadowOpacity: 1,
-      shadowSize: 30,
     }),
   ],
   [
-    line("CADA", "Arial", 42, "#ffca85", {
-      letterSpacing: 8,
+    line("DETRÁS DE", "Arial", 44, "#e5b980", {
+      letterSpacing: 7,
       outlineEnabled: false,
     }),
-    line("instante", "Georgia", 116, "#ffffff", {
+    line("cada historia", "Georgia", 118, "#fff9ee", {
+      bold: false,
       italic: true,
-      outlineSize: 2,
+      outlineEnabled: false,
     }),
-    line("CUENTA", "Arial", 54, "#ffffff", {
+    line("HAY UN VIAJE", "Arial", 46, "#ffffff", {
       letterSpacing: 5,
       outlineEnabled: false,
     }),
   ],
   [
-    line("hecho a mano", "Segoe Print", 92, "#ffe1f0", {
-      bold: false,
-      outlineSize: 2,
-      italic: true,
-    }),
-  ],
-  [
-    line("¡NO TE", "Comic Sans MS", 82, "#ffffff", { italic: true }),
-    line("LO VAS", "Impact", 136, "#fff067"),
-    line("A CREER!", "Impact", 116, "#ffffff"),
-  ],
-  [
-    line("Menos es más.", "Arial", 68, "#ffffff", {
+    line("Lo mejor está", "Segoe Print", 84, "#fff4e6", {
       bold: false,
       outlineEnabled: false,
-      letterSpacing: 2,
+      shadowSize: 8,
+    }),
+    line("por descubrir", "Segoe Script", 108, "#ffd49e", {
+      bold: false,
+      outlineEnabled: false,
+      shadowSize: 9,
     }),
   ],
   [
-    line("EL ARTE DE", "Arial", 42, "#ffffff", {
-      letterSpacing: 6,
+    line("¡ESTO", "Comic Sans MS", 90, "#ffffff", {
+      italic: true,
+      outlineSize: 5,
+    }),
+    line("TE VA A", "Impact", 132, "#ffe66b", { outlineSize: 6 }),
+    line("SORPRENDER!", "Impact", 114, "#ffffff", { outlineSize: 6 }),
+  ],
+  [
+    line("Una mirada diferente.", "Arial", 82, "#ffffff", {
+      bold: false,
+      outlineEnabled: false,
+      letterSpacing: 1,
+      shadowSize: 8,
+    }),
+  ],
+  [
+    line("EL ARTE DE", "Arial", 44, "#ffffff", {
+      letterSpacing: 7,
       outlineEnabled: false,
     }),
-    line("descubrir", "Georgia", 118, "#ffdc94", {
+    line("explorar", "Georgia", 150, "#f4d59e", {
       italic: true,
-      outlineSize: 2,
+      outlineEnabled: false,
+      shadowSize: 10,
     }),
   ],
 ];
+const descriptions = [
+  "Fuerza y acento lima",
+  "Jerarquía editorial cálida",
+  "Titular sobre etiqueta",
+  "Brillo turquesa",
+  "Composición cinematográfica",
+  "Trazo personal y cálido",
+  "Tres niveles de energía",
+  "Una frase, máximo aire",
+  "Marco fino y serif elegante",
+];
 coverTemplates.forEach((template, i) => {
+  template.description = descriptions[i];
   template.style.lines = designs[i];
+  template.style.x = 50;
+  template.style.y = [68, 67, 68, 64, 69, 30, 60, 27, 67][i];
+  if (template.id === "banner") template.style.background = "#e5ff64";
+  if (template.id === "comic") template.style.background = "#b32342";
 });
+export function applyCoverTitle(cover, title) {
+  if (typeof title !== "string" || !title.trim() || title.length > 160)
+    throw Error("Título de miniatura inválido.");
+  const lines = getCoverLines(cover);
+  const parts = distributeCoverTitle(title, lines.length);
+  return {
+    ...cover,
+    title,
+    lines: lines.map((line, i) => ({ ...line, text: parts[i] })),
+  };
+}
 export function applyCoverTemplate(cover, template) {
   return {
     ...coverDefaults,
@@ -247,6 +300,8 @@ export function applyCoverTemplate(cover, template) {
       ...line,
       text: distributeCoverTitle(cover.title, template.style.lines.length)[i],
     })),
+    source: cover.source,
+    image: cover.image,
     time: cover.time,
     zoom: cover.zoom,
     offsetX: cover.offsetX,
@@ -257,6 +312,18 @@ export function validateCover(cover, duration) {
   if (cover === undefined) return;
   if (!cover || typeof cover !== "object" || Array.isArray(cover))
     throw Error("Portada inválida");
+  if (cover.source !== undefined && !["video", "image"].includes(cover.source))
+    throw Error("Origen de miniatura inválido.");
+  if (
+    cover.image !== undefined &&
+    (typeof cover.image !== "string" ||
+      !/^cover-image-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/.test(
+        cover.image,
+      ))
+  )
+    throw Error("Imagen de miniatura inválida.");
+  if (cover.source === "image" && !cover.image)
+    throw Error("Selecciona una imagen para la miniatura.");
   validateCoverLines(cover.lines);
   if (typeof cover.title !== "string" || cover.title.length > 160)
     throw Error("El título de portada admite hasta 160 caracteres.");
@@ -320,12 +387,14 @@ export function wrapCoverTitle(text, measure, maxWidth) {
 }
 export function drawCover(canvas, video, cover, safeGuide = false, onLayout) {
   const ctx = canvas.getContext("2d");
-  if (!ctx || !video.videoWidth) return;
+  const sourceWidth = video.videoWidth ?? video.naturalWidth ?? video.width;
+  const sourceHeight = video.videoHeight ?? video.naturalHeight ?? video.height;
+  if (!ctx || !sourceWidth || !sourceHeight) return;
   canvas.width = 1080;
   canvas.height = 1920;
   const crop = coverCrop(
-    video.videoWidth,
-    video.videoHeight,
+    sourceWidth,
+    sourceHeight,
     cover.zoom,
     cover.offsetX,
     cover.offsetY,

@@ -18,7 +18,7 @@ test("preferencias de navegación válidas sobreviven a serialización y entrada
   );
   assert.deepEqual(normalizeEditorUi({ coverSection: "crop" }), {
     ...editorUiDefaults,
-    coverSection: "crop",
+    coverSection: "image",
   });
 });
 test("miniaturas compactas mantienen proporción y fotogramas dentro del sprite", () => {

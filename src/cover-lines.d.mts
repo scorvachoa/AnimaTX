@@ -21,6 +21,8 @@ export function drawCoverLines(
 ): import("./caption-position.mjs").CaptionBounds;
 
 export type CoverTextRect = {
+  offsetX?: number;
+  offsetY?: number;
   index: number;
   x: number;
   y: number;

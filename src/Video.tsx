@@ -1,4 +1,5 @@
 import React from "react";
+import { emphasisAppearance } from "./emphasis.mjs";
 import {
   lineAppearance,
   alphaColor,
@@ -25,6 +26,7 @@ export type Word = {
   start: number;
   end: number;
   confidence?: number;
+  emphasis?: boolean;
   cueId?: string;
   style?: {
     color?: string;
@@ -35,6 +37,12 @@ export type Word = {
   };
 };
 export type Project = {
+  library?: {
+    updatedAt: string;
+    lastOpenedAt?: string;
+    exportUrl?: string;
+    exportedAt?: string;
+  };
   id: string;
   name: string;
   duration: number;
@@ -44,6 +52,10 @@ export type Project = {
   script?: string;
   cover?: CoverSettings;
   style: {
+    emphasisBackground?: string;
+    emphasisColor?: string;
+    emphasisFontFamily?: string;
+    emphasisScale?: number;
     fontSize: number;
     color: string;
     activeColor: string;
@@ -124,10 +136,27 @@ export function CaptionVideo({
   src: string;
 }) {
   const time = captionTime(
-      useCurrentFrame() / useVideoConfig().fps,
-      project.style.captionLeadMs,
-    ),
-    s = project.style,
+    useCurrentFrame() / useVideoConfig().fps,
+    project.style.captionLeadMs,
+  );
+  return (
+    <AbsoluteFill style={{ background: "#090a0b" }}>
+      <OffthreadVideo
+        src={src}
+        style={{ width: "100%", height: "100%", objectFit: "contain" }}
+      />
+      <CaptionText project={project} time={time} />
+    </AbsoluteFill>
+  );
+}
+export function CaptionText({
+  project,
+  time,
+}: {
+  project: Project;
+  time: number;
+}) {
+  const s = project.style,
     blocks = captionBlocks(project.words, s.wordsPerBlock);
   const b = activeCaptionBlock(blocks, time);
   const split = captionLineSplit(b ?? [], s.firstLineWords);
@@ -137,11 +166,7 @@ export function CaptionVideo({
       : [b]
     : [];
   return (
-    <AbsoluteFill style={{ background: "#090a0b" }}>
-      <OffthreadVideo
-        src={src}
-        style={{ width: "100%", height: "100%", objectFit: "contain" }}
-      />
+    <>
       {b && (
         <div
           data-caption-text="true"
@@ -214,7 +239,8 @@ export function CaptionVideo({
                     firstLetter = false;
                   if (!characters.length) return null;
                   const wordAnimation = w.style?.animation ?? animation;
-                  const wordSize = w.style?.fontSize ?? size;
+                  const emphasis = emphasisAppearance(w, s, size);
+                  const wordSize = emphasis.fontSize ?? size;
                   const wordEffect = wordMotion(
                     wordAnimation,
                     time,
@@ -229,14 +255,33 @@ export function CaptionVideo({
                       style={{
                         display: "inline-block",
                         margin: "0 0.13em",
-                        fontSize: w.style?.fontSize,
-                        fontFamily: w.style?.fontFamily,
+                        fontSize: emphasis.fontSize,
+                        fontFamily: emphasis.fontFamily,
+                        background: w.emphasis
+                          ? s.emphasisBackground
+                          : undefined,
+                        borderRadius:
+                          w.emphasis && s.emphasisBackground
+                            ? "0.12em"
+                            : undefined,
+                        padding:
+                          w.emphasis && s.emphasisBackground
+                            ? "0.02em 0.14em"
+                            : undefined,
+                        WebkitTextStroke:
+                          w.emphasis && s.emphasisBackground
+                            ? "0px transparent"
+                            : undefined,
+                        textShadow:
+                          w.emphasis && s.emphasisBackground
+                            ? "none"
+                            : undefined,
                         textTransform: "none",
                         textDecoration: appearance.underline
                           ? "underline"
                           : "none",
                         color:
-                          w.style?.color ??
+                          emphasis.color ??
                           (wordAnimation === "karaoke" &&
                           time >= w.start &&
                           time < w.end
@@ -271,6 +316,6 @@ export function CaptionVideo({
           })}
         </div>
       )}
-    </AbsoluteFill>
+    </>
   );
 }

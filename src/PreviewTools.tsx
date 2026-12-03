@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 export type PreviewGuideSettings = {
   guide: boolean;
   grid: boolean;
@@ -51,6 +51,7 @@ export function PreviewTools({
   error: string;
 }) {
   const [panel, setPanel] = useState<"guide" | "grid" | null>(null);
+  const opacityId = useId();
   const isGuide = panel === "guide";
   return (
     <div className="preview-tools">
@@ -135,10 +136,10 @@ export function PreviewTools({
             <p role="status">Disponible en videos 9:16.</p>
           )}
           <div className="preview-tool-section">
-            <label htmlFor="preview-guide-opacity">Opacidad</label>
+            <label htmlFor={opacityId}>Opacidad</label>
             <div className="preview-tool-range">
               <input
-                id="preview-guide-opacity"
+                id={opacityId}
                 type="range"
                 min="0"
                 max="100"

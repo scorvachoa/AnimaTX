@@ -198,6 +198,8 @@ export function drawCoverLines(ctx, cover, safeGuide, onLayout) {
       y: y - rowBounds.top * 19.2,
       width: (rowBounds.left + rowBounds.right) * 10.8,
       height: (rowBounds.top + rowBounds.bottom) * 19.2,
+      offsetX: rowPosition.x - position.x,
+      offsetY: rowPosition.y - position.y - cy / 19.2,
     });
     ctx.font = `${a.italic ? "italic " : ""}${a.bold ? 900 : 400} ${size}px "${line.fontFamily}"`;
     ctx.letterSpacing = `${((line.letterSpacing ?? 0) * size) / line.fontSize}px`;
@@ -244,13 +246,10 @@ export function drawCoverLines(ctx, cover, safeGuide, onLayout) {
   ctx.letterSpacing = "0px";
   onLayout?.(layout);
   const movedBounds = {
-    left: Math.max(0, ...layout.map((r) => cover.x - r.x / 10.8)),
-    right: Math.max(0, ...layout.map((r) => (r.x + r.width) / 10.8 - cover.x)),
-    top: Math.max(0, ...layout.map((r) => cover.y - r.y / 19.2)),
-    bottom: Math.max(
-      0,
-      ...layout.map((r) => (r.y + r.height) / 19.2 - cover.y),
-    ),
+    left: Math.max(...layout.map((r) => cover.x - r.x / 10.8)),
+    right: Math.max(...layout.map((r) => (r.x + r.width) / 10.8 - cover.x)),
+    top: Math.max(...layout.map((r) => cover.y - r.y / 19.2)),
+    bottom: Math.max(...layout.map((r) => (r.y + r.height) / 19.2 - cover.y)),
   };
   return {
     ...movedBounds,

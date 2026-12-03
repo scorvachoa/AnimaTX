@@ -1,13 +1,11 @@
+import { AlignmentGuides } from "./AlignmentGuides";
+import { snapCaptionPosition } from "./caption-snapping.mjs";
+import type { SnapGuide } from "./cover-snapping.mjs";
 import React, { useEffect, useRef, useState, RefObject } from "react";
 import { PlayerRef } from "@remotion/player";
 import { Project } from "./Video";
 import { lineAppearance } from "./text-appearance.mjs";
-import {
-  CaptionBounds,
-  constrainPosition,
-  offsetPosition,
-  positionOffset,
-} from "./caption-position.mjs";
+import { CaptionBounds } from "./caption-position.mjs";
 export function PreviewOverlay({
   project,
   player,
@@ -34,8 +32,21 @@ export function PreviewOverlay({
       width: number;
       height: number;
       style: Project["style"];
+      bounds: CaptionBounds;
+      text: HTMLElement | null;
+      originalLeft: string;
+      originalTop: string;
       mode: "move" | "size";
     } | null>(null);
+  const measuredBounds = useRef(captionBounds);
+  const [alignmentActive, setAlignmentActive] = useState(false);
+  const [guides, setGuides] = useState<SnapGuide[]>([]);
+  const [stage, setStage] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const [box, setBox] = useState<{
       left: number;
       top: number;
@@ -85,7 +96,7 @@ export function PreviewOverlay({
           const height =
             Math.max(...words.map((r) => r.bottom)) -
             Math.min(...words.map((r) => r.top));
-          onBounds?.({
+          const bounds = {
             halfWidth: ((width / scale / 2 + padding) / project.width) * 100,
             halfHeight: ((height / scale / 2 + padding) / project.height) * 100,
             left:
@@ -120,8 +131,17 @@ export function PreviewOverlay({
                 (scale * project.height)) *
                 100 +
               (padding / project.height) * 100,
-          });
+          };
+          measuredBounds.current = bounds;
+          onBounds?.(bounds);
         }
+        if (scale > 0)
+          setStage({
+            left: (base.width - project.width * scale) / 2 / viewScale,
+            top: (base.height - project.height * scale) / 2 / viewScale,
+            width: (project.width * scale) / viewScale,
+            height: (project.height * scale) / viewScale,
+          });
         setBox({
           left: (rect.left - base.left) / viewScale,
           top: (rect.top - base.top) / viewScale,
@@ -145,18 +165,27 @@ export function PreviewOverlay({
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
+    setAlignmentActive(mode === "move");
+    setGuides([]);
     player.current?.pause();
     const rect = host.current.parentElement.getBoundingClientRect(),
       scale = Math.min(
         rect.width / project.width,
         rect.height / project.height,
       );
+    const text = host.current.parentElement.querySelector<HTMLElement>(
+      "[data-caption-text]",
+    );
     drag.current = {
+      text,
+      originalLeft: text?.style.left ?? "",
+      originalTop: text?.style.top ?? "",
       x: e.clientX,
       y: e.clientY,
       width: project.width * scale,
       height: project.height * scale,
       style: project.style,
+      bounds: measuredBounds.current,
       mode,
     };
   }
@@ -166,25 +195,32 @@ export function PreviewOverlay({
     const dx = e.clientX - d.x,
       dy = e.clientY - d.y;
     if (d.mode === "move") {
-      const x = Math.max(
-          5,
-          Math.min(95, (d.style.x ?? 50) + (dx / d.width) * 100),
-        ),
-        y = Math.max(5, Math.min(95, d.style.y + (dy / d.height) * 100));
-      const position = constrainPosition(
+      const result = snapCaptionPosition(
         {
-          x: offsetPosition("x", positionOffset("x", x)),
-          y: offsetPosition("y", positionOffset("y", y)),
+          x: (d.style.x ?? 50) + (dx / d.width) * 100,
+          y: d.style.y + (dy / d.height) * 100,
         },
-        safeGuide,
-        captionBounds,
+        d.bounds,
+        {
+          safeGuide,
+          thresholdX: (6 / d.width) * 100,
+          thresholdY: (6 / d.height) * 100,
+          bypass: e.altKey,
+        },
       );
+      setGuides(result.guides);
+      if (d.text) {
+        d.text.style.left = `${result.position.x}%`;
+        d.text.style.top = `${result.position.y}%`;
+      }
       setDraft({
-        x: (((position.x - (d.style.x ?? 50)) / 100) * d.width) / viewScale,
-        y: (((position.y - d.style.y) / 100) * d.height) / viewScale,
+        x:
+          (((result.position.x - (d.style.x ?? 50)) / 100) * d.width) /
+          viewScale,
+        y: (((result.position.y - d.style.y) / 100) * d.height) / viewScale,
         scale: 1,
       });
-      return { ...d.style, ...position };
+      return { ...d.style, ...result.position };
     }
     const ratio = Math.max(0.5, Math.min(2, 1 + (dx / d.width) * 3));
     setDraft({ x: 0, y: 0, scale: ratio });
@@ -203,8 +239,43 @@ export function PreviewOverlay({
       ),
     };
   }
+  function clearDrag() {
+    const pending = drag.current;
+    if (pending?.mode === "move" && pending.text) {
+      pending.text.style.left = pending.originalLeft;
+      pending.text.style.top = pending.originalTop;
+    }
+    drag.current = null;
+    setDraft(null);
+    setAlignmentActive(false);
+    setGuides([]);
+  }
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && drag.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearDrag();
+      }
+    };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, []);
+  useEffect(() => {
+    if (disabled) clearDrag();
+  }, [disabled, project.id]);
   return (
     <div ref={host} className="preview-edit-layer">
+      {stage && (
+        <div className="caption-alignment-frame" style={stage}>
+          <AlignmentGuides
+            active={alignmentActive}
+            width={100}
+            height={100}
+            guides={guides}
+          />
+        </div>
+      )}
       {box && !disabled && (
         <div
           className="caption-edit-box"
@@ -215,18 +286,21 @@ export function PreviewOverlay({
               : undefined,
           }}
           onPointerDown={(e) => begin(e, "move")}
-          onPointerMove={next}
+          onPointerMove={(e) => {
+            next(e);
+          }}
           onPointerUp={(e) => {
             if (!drag.current) return;
             const style = next(e);
-            drag.current = null;
-            setDraft(null);
-            if (style) onChange(style);
+            clearDrag();
+            if (
+              style &&
+              JSON.stringify(style) !== JSON.stringify(project.style)
+            )
+              onChange(style);
           }}
-          onPointerCancel={() => {
-            drag.current = null;
-            setDraft(null);
-          }}
+          onPointerCancel={clearDrag}
+          onLostPointerCapture={clearDrag}
         >
           <span className="caption-move-label">✥ Mover subtítulos</span>
           <div
